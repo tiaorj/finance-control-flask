@@ -3,6 +3,7 @@ from database import get_db_cursor
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import calendar
+from math import isfinite
 from flask_login import current_user
 from helpers.sql import placeholders_sql
 from helpers.workspaces import usuarios_visiveis_financeiro
@@ -697,6 +698,38 @@ def remover_ocorrencias_lancamento_recorrente_pendentes(cursor, usuario_id, lanc
             """, (ocorrencia.OcorrenciaId, usuario_id))
 
 
+def encerrar_replicacao_lancamento(cursor, usuario_id, lancamento_id, recorrente_id, mes, ano):
+    """Encerra a regra preservando o mês atual, o histórico e os pagamentos."""
+    cursor.execute("""
+        UPDATE FIN_LancamentosRecorrentes
+        SET Ativa = 0, DataAtualizacao = SYSUTCDATETIME()
+        WHERE UsuarioId = ? AND LancamentoRecorrenteId = ?
+    """, (usuario_id, recorrente_id))
+
+    # Bloqueia as linhas até o commit para não excluir uma baixa concorrente.
+    cursor.execute("""
+        SELECT L.LancamentoId
+        FROM FIN_Lancamentos L WITH (UPDLOCK, HOLDLOCK)
+        WHERE L.UsuarioId = ? AND L.LancamentoId <> ? AND L.Pago = 0
+          AND (L.AnoReferencia > ? OR (L.AnoReferencia = ? AND L.MesReferencia > ?))
+          AND (L.LancamentoRecorrenteId = ? OR EXISTS (
+              SELECT 1 FROM FIN_LancamentoRecorrenteOcorrencias O
+              WHERE O.UsuarioId = L.UsuarioId AND O.LancamentoId = L.LancamentoId
+                AND O.LancamentoRecorrenteId = ?
+          ))
+    """, (usuario_id, lancamento_id, ano, ano, mes, recorrente_id, recorrente_id))
+    futuros = cursor.fetchall()
+    for futuro in futuros:
+        cursor.execute("""
+            DELETE FROM FIN_LancamentoRecorrenteOcorrencias
+            WHERE UsuarioId = ? AND LancamentoId = ?
+        """, (usuario_id, futuro.LancamentoId))
+        cursor.execute("""
+            DELETE FROM FIN_Lancamentos
+            WHERE UsuarioId = ? AND LancamentoId = ? AND Pago = 0
+        """, (usuario_id, futuro.LancamentoId))
+
+
 def total_ocorrencias_renda_recorrente_recebidas(cursor, usuario_id, renda_recorrente_id):
     cursor.execute("""
         SELECT COUNT(*)
@@ -1061,7 +1094,7 @@ def montar_fluxo_caixa_diario(cursor, usuario_id, mes, ano, saldo_disponivel, us
         valor_real = float(lancamento.ValorReal or 0)
         valor_estimado = float(lancamento.ValorEstimado or 0)
         pago = bool(lancamento.Pago)
-        valor = valor_real if pago and valor_real > 0 else valor_estimado
+        valor = valor_real if pago else valor_estimado
         if valor <= 0:
             continue
         saidas_por_dia[dia] += valor
@@ -2088,6 +2121,7 @@ def dashboard():
             SELECT L.*, C.Nome as CategoriaNome, C.CorHex,
                    W.Nome AS CarteiraNome, W.CorHex AS CarteiraCorHex,
                    LR.DataFim AS RecorrenciaDataFim,
+                   LR.Ativa AS RecorrenciaAtiva,
                    LR.ParcelaInicial AS RecorrenciaParcelaInicial,
                    LR.ParcelaTotal AS RecorrenciaParcelaTotal
             FROM FIN_Lancamentos L
@@ -2373,7 +2407,7 @@ def editar_gasto(id):
     pago = str(dados.get('pago', '')).lower() in {'1', 'true', 'on', 'sim', 'pago'}
     recorrente = str(dados.get('recorrente', '')).lower() in {'1', 'true', 'on', 'sim'}
     carteira_id = dados.get('carteira_id') or None
-    recorrencia_data_fim_bruta = dados.get('recorrencia_data_fim')
+    recorrencia_data_fim_bruta = dados.get('recorrencia_data_fim') if recorrente else None
 
     if not descricao:
         return {"success": False, "message": "Informe a descricao do lancamento."}, 400
@@ -2406,18 +2440,18 @@ def editar_gasto(id):
     except (TypeError, ValueError):
         return {"success": False, "message": "Informe valores validos."}, 400
 
+    if not isfinite(valor_estimado) or not isfinite(valor_real):
+        return {"success": False, "message": "Informe valores validos."}, 400
+
     if valor_estimado < 0:
         return {"success": False, "message": "O valor estimado nao pode ser negativo."}, 400
-
-    if pago and valor_real <= 0:
-        return {"success": False, "message": "Informe um valor real maior que zero para marcar como pago."}, 400
 
     if valor_real < 0:
         return {"success": False, "message": "O valor real nao pode ser negativo."}, 400
 
     try:
-        parcela_numero = parse_int_opcional(dados.get('parcela_numero'))
-        parcela_total = parse_int_opcional(dados.get('parcela_total'))
+        parcela_numero = parse_int_opcional(dados.get('parcela_numero')) if recorrente else None
+        parcela_total = parse_int_opcional(dados.get('parcela_total')) if recorrente else None
     except (TypeError, ValueError):
         return {"success": False, "message": "Informe parcelas validas."}, 400
 
@@ -2443,9 +2477,15 @@ def editar_gasto(id):
         garantir_schema_parcelas_lancamentos(cursor)
 
         cursor.execute("""
-            SELECT ISNULL(ValorReal, 0) AS ValorReal, Pago, CarteiraId, MesReferencia, AnoReferencia
-            FROM FIN_Lancamentos
-            WHERE LancamentoId = ? AND UsuarioId = ?
+            SELECT ISNULL(L.ValorReal, 0) AS ValorReal, L.Pago, L.CarteiraId,
+                   L.MesReferencia, L.AnoReferencia, L.ParcelaNumero, L.ParcelaTotal,
+                   ISNULL(L.LancamentoRecorrenteId, (
+                       SELECT TOP 1 O.LancamentoRecorrenteId
+                       FROM FIN_LancamentoRecorrenteOcorrencias O
+                       WHERE O.LancamentoId = L.LancamentoId AND O.UsuarioId = L.UsuarioId
+                   )) AS LancamentoRecorrenteId
+            FROM FIN_Lancamentos L
+            WHERE L.LancamentoId = ? AND L.UsuarioId = ?
         """, (id, usuario_id))
         gasto = cursor.fetchone()
 
@@ -2474,6 +2514,10 @@ def editar_gasto(id):
         carteira_anterior = gasto.CarteiraId if gasto.Pago else None
         valor_real_novo = valor_real if pago else 0.0
         carteira_nova = carteira_id if pago else None
+
+        if gasto.LancamentoRecorrenteId and not recorrente:
+            parcela_numero = gasto.ParcelaNumero
+            parcela_total = gasto.ParcelaTotal
 
         cursor.execute("""
             UPDATE FIN_Lancamentos
@@ -2513,7 +2557,12 @@ def editar_gasto(id):
             movimentar_carteira(cursor, usuario_id, carteira_nova, -valor_real_novo)
             ajustar_caixa(cursor, usuario_id, mes_referencia, ano_referencia, -valor_real_novo)
 
-        if recorrente:
+        if gasto.LancamentoRecorrenteId and 'recorrente' in dados and not recorrente:
+            encerrar_replicacao_lancamento(
+                cursor, usuario_id, id, gasto.LancamentoRecorrenteId,
+                gasto.MesReferencia, gasto.AnoReferencia,
+            )
+        elif recorrente:
             criar_regra_recorrente_a_partir_lancamento(cursor, usuario_id, id, {
                 'categoria_id': categoria_id,
                 'descricao': descricao,

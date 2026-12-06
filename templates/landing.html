@@ -1,413 +1,104 @@
 {% extends 'base.html' %}
 
 {% block content %}
-{% set directos_implantacao_url = url_for('empresa.solicitar_implantacao_directos') %}
+{% set login_url = url_for('admin.login', next=url_for('financas.dashboard')) %}
 <main class="platform-landing">
-
-    <section class="platform-hero">
+    <section class="platform-hero" aria-labelledby="finance-hero-title">
         <div class="container">
             <div class="platform-hero-content">
-                <span class="platform-kicker">DirectTI Portal</span>
-
-                <h1>Soluções digitais, automação e sistemas inteligentes para pequenos negócios.</h1>
-
+                <span class="platform-kicker">CONTROLE FINANCEIRO PESSOAL</span>
+                <h1 id="finance-hero-title">ORGANIZE SUAS FINANÇAS, CONTAS E METAS EM UM SÓ LUGAR.</h1>
                 <p>
-                    A DirectTI reúne produtos próprios, projetos em evolução e desenvolvimento sob medida
-                    para ajudar empresas e profissionais a organizar processos, ganhar produtividade e transformar
-                    tecnologia em resultado.
+                    Acompanhe entradas, despesas, carteiras, assinaturas recorrentes e metas financeiras.
+                    Tenha uma visão clara do seu dinheiro e planeje o mês sem depender de planilhas.
                 </p>
-
                 <div class="platform-hero-actions">
-                    <a href="{{ directos_implantacao_url }}" class="btn btn-warning fw-bold">
-                        Solicitar implantação assistida
-                    </a>
-
-                    <a href="https://directos.directti.dev.br/" target="_blank" rel="noopener noreferrer" class="btn btn-outline-light fw-bold">
-                        Ver demonstração do DirectOS
-                    </a>
+                    {% if current_user.is_authenticated %}
+                    <a href="{{ url_for('financas.dashboard') }}" class="btn btn-warning fw-bold">Ir para o Dashboard</a>
+                    {% else %}
+                    <a href="{{ login_url }}" class="btn btn-warning fw-bold">ACESSAR MINHA CONTA</a>
+                    <a href="{{ url_for('admin.cadastro') }}" class="btn btn-outline-light fw-bold">CRIAR CONTA GRATUITA</a>
+                    {% endif %}
                 </div>
             </div>
         </div>
     </section>
 
-    <section class="platform-trust-strip">
+    <section class="platform-trust-strip" aria-label="Destaques do sistema">
         <div class="container">
-            <span>Ordens de Serviço</span>
-            <span>Gestão Financeira</span>
-            <span>Portfólio Técnico</span>
-            <span>IA aplicada</span>
+            <span>FLUXO DE CAIXA</span>
+            <span>CARTEIRAS</span>
+            <span>RECORRÊNCIAS</span>
+            <span>METAS</span>
         </div>
     </section>
 
-    <section id="produtos" class="platform-section">
+    <section id="recursos" class="platform-section">
         <div class="container">
             <div class="platform-section-heading">
-                <span class="platform-kicker">Produtos</span>
-                <h2>Um portal para acessar as soluções da DirectTI</h2>
-                <p>
-                    O objetivo da DirectTI é construir uma linha de sistemas simples, úteis e acessíveis para
-                    prestadores de serviço, pequenos negócios e profissionais que precisam sair da planilha
-                    e organizar melhor sua operação.
-                </p>
+                <span class="platform-kicker">Recursos</span>
+                <h2>Seu dinheiro organizado, do dia a dia aos próximos objetivos</h2>
+                <p>Reúna seus lançamentos, acompanhe compromissos e veja como suas decisões impactam o saldo do mês.</p>
             </div>
-
             <div class="platform-services-grid">
-
                 <article class="platform-service-card">
-                    <div class="platform-service-icon">
-                        <i class="bi bi-clipboard-check"></i>
-                    </div>
-
-                    <span class="platform-kicker">Produto principal</span>
-
-                    <h3>DirectOS</h3>
-
-                    <p>
-                        Sistema SaaS para gestão de ordens de serviço, clientes, serviços, atendimentos,
-                        recebimentos, recibos, relatórios e comunicação assistida por WhatsApp.
-                        Nesta fase inicial, a contratação é feita com implantação assistida.
-                    </p>
-
-                    <ul class="mt-3 mb-4">
-                        <li>Controle completo de OS</li>
-                        <li>Área do cliente por link</li>
-                        <li>Financeiro e recibos</li>
-                        <li>Assistente IA para textos e checklists</li>
-                        <li>Relatórios operacionais e financeiros</li>
-                        <li>Implantação inicial acompanhada</li>
+                    <div class="platform-service-icon"><i class="bi bi-arrow-down-up" aria-hidden="true"></i></div>
+                    <h3>Fluxo de Caixa e Categorias</h3>
+                    <p>Controle receitas, despesas e status de pagamento com categorias personalizadas para entender de onde vem e para onde vai seu dinheiro.</p>
+                    <ul class="mb-0">
+                        <li>Entradas e saídas organizadas</li>
+                        <li>Contas pagas e pendentes</li>
+                        <li>Categorias para sua rotina</li>
                     </ul>
-
-                    <a href="{{ directos_implantacao_url }}">
-                        Solicitar implantação assistida <i class="bi bi-arrow-right"></i>
-                    </a>
-
-                    <a href="https://directos.directti.dev.br/" target="_blank" rel="noopener noreferrer">
-                        Ver demonstração <i class="bi bi-box-arrow-up-right"></i>
-                    </a>
                 </article>
-
                 <article class="platform-service-card">
-                    <div class="platform-service-icon">
-                        <i class="bi bi-wallet2"></i>
-                    </div>
-
-                    <span class="platform-kicker">Produto em evolução</span>
-
-                    <h3>Financeiro Pessoal</h3>
-
-                    <p>
-                        Sistema para controle financeiro pessoal, com organização de entradas, despesas,
-                        carteiras, categorias, status de pagamento, assinaturas, metas e acompanhamento mensal.
-                    </p>
-
-                    <ul class="mt-3 mb-4">
-                        <li>Receitas e despesas</li>
-                        <li>Carteiras e contas</li>
-                        <li>Assinaturas e recorrências</li>
-                        <li>Metas financeiras</li>
-                        <li>Dashboard de acompanhamento</li>
+                    <div class="platform-service-icon"><i class="bi bi-wallet2" aria-hidden="true"></i></div>
+                    <h3>Carteiras e Recorrências</h3>
+                    <p>Gerencie múltiplas contas bancárias e carteiras, registre rendas fixas e acompanhe assinaturas mensais em um só lugar.</p>
+                    <ul class="mb-0">
+                        <li>Organização por conta ou carteira</li>
+                        <li>Rendas e lançamentos recorrentes</li>
+                        <li>Assinaturas e compromissos mensais</li>
                     </ul>
-
-                    <a href="{{ url_for('admin.login', next=url_for('financas.dashboard')) }}">
-                        Acessar sistema financeiro <i class="bi bi-arrow-right"></i>
-                    </a>
                 </article>
-
                 <article class="platform-service-card">
-                    <div class="platform-service-icon">
-                        <i class="bi bi-trophy"></i>
-                    </div>
-
-                    <span class="platform-kicker">Projeto em evolução</span>
-
-                    <h3>FutPlay / Meu Pitaco FC</h3>
-
-                    <p>
-                        Plataforma em desenvolvimento para futebol, palpites, bolões, campeonatos, rankings
-                        e participação de usuários em ligas públicas ou privadas. Já possui uma versão de teste
-                        publicada para validação inicial.
-                    </p>
-
-                    <ul class="mt-3 mb-4">
-                        <li>Palpites de jogos</li>
-                        <li>Ligas públicas e privadas</li>
-                        <li>Ranking de participantes</li>
-                        <li>Convites por link ou código</li>
-                        <li>Versão de teste publicada no Azure</li>
+                    <div class="platform-service-icon"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i></div>
+                    <h3>Metas e Dashboard Mensal</h3>
+                    <p>Acompanhe visualmente o saldo previsto, seus objetivos financeiros e a evolução mensal para planejar os próximos passos.</p>
+                    <ul class="mb-0">
+                        <li>Visão mensal de receitas e despesas</li>
+                        <li>Saldo atual e previsto</li>
+                        <li>Acompanhamento de metas financeiras</li>
                     </ul>
-
-                    <a href="/projetos" class="btn btn-outline-secondary">
-                        Acessar versão de teste <i class="bi bi-box-arrow-up-right"></i>
-                    </a>
                 </article>
-
             </div>
         </div>
     </section>
 
-    <section id="directos" class="platform-section platform-plans">
+    <section id="como-funciona" class="platform-section platform-plans">
         <div class="container">
             <div class="platform-section-heading">
-                <span class="platform-kicker">Destaque</span>
-                <h2>DirectOS: implantação assistida para os primeiros clientes</h2>
-                <p>
-                    O DirectOS está em fase inicial de lançamento. Nesta etapa, o acesso é liberado com
-                    implantação acompanhada, configuração inicial e orientação direta para pequenos prestadores
-                    de serviço que desejam organizar atendimentos, clientes, valores e comunicação.
-                </p>
+                <span class="platform-kicker">Como funciona</span>
+                <h2>Comece a cuidar das suas finanças em três passos</h2>
             </div>
-
             <div class="platform-plan-grid">
-
                 <article>
-                    <h3>Organização da operação</h3>
-                    <p>
-                        Cadastre clientes, serviços e ordens de serviço com status, prioridade, datas,
-                        responsável, descrição do problema, solução aplicada e histórico.
-                    </p>
-                    <strong>OS centralizada</strong>
-                    <a href="https://directos.directti.dev.br/" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary fw-bold">
-                        Ver demonstração
-                    </a>
+                    <span class="platform-kicker">01 · Comece</span>
+                    <h3>Crie sua conta</h3>
+                    <p>Faça seu cadastro gratuito para acessar o sistema e começar sua organização financeira.</p>
                 </article>
-
                 <article>
-                    <h3>Financeiro e recibos</h3>
-                    <p>
-                        Controle valores previstos, valores finais, recebimentos parciais, saldo restante,
-                        recibo geral da OS e recibo individual por pagamento.
-                    </p>
-                    <strong>Controle profissional</strong>
-                    <a href="{{ directos_implantacao_url }}" class="btn btn-primary fw-bold">
-                        Solicitar implantação assistida
-                    </a>
+                    <span class="platform-kicker">02 · Organize</span>
+                    <h3>Cadastre sua rotina</h3>
+                    <p>Adicione carteiras, entradas e despesas. Organize categorias e configure seus compromissos recorrentes.</p>
                 </article>
-
                 <article>
-                    <h3>IA e WhatsApp</h3>
-                    <p>
-                        Use IA para melhorar descrições, gerar checklists técnicos e criar mensagens prontas
-                        para envio manual pelo WhatsApp.
-                    </p>
-                    <strong>Atendimento assistido</strong>
-                    <a href="{{ directos_implantacao_url }}" class="btn btn-outline-primary fw-bold">
-                        Falar sobre implantação
-                    </a>
+                    <span class="platform-kicker">03 · Acompanhe</span>
+                    <h3>Planeje o próximo mês</h3>
+                    <p>Consulte o dashboard, acompanhe suas metas e use o saldo previsto para orientar suas decisões.</p>
                 </article>
-
             </div>
         </div>
     </section>
-
-    <section id="portfolio" class="platform-section">
-        <div class="container">
-            <div class="platform-section-heading">
-                <span class="platform-kicker">Portfólio técnico</span>
-                <h2>Experiência aplicada em produtos reais</h2>
-                <p>
-                    A DirectTI também funciona como vitrine técnica dos projetos, tecnologias e experiências
-                    utilizadas no desenvolvimento das soluções.
-                </p>
-            </div>
-
-            <div class="platform-services-grid">
-
-                <article class="platform-service-card">
-                    <div class="platform-service-icon">
-                        <i class="bi bi-code-slash"></i>
-                    </div>
-
-                    <h3>Desenvolvimento de sistemas</h3>
-
-                    <p>
-                        Experiência em desenvolvimento backend, manutenção de sistemas legados, modernização,
-                        integrações, APIs e criação de aplicações web para uso real.
-                    </p>
-
-                    <ul class="mt-3 mb-4">
-                        <li>ASP Classic</li>
-                        <li>C# .NET</li>
-                        <li>PHP</li>
-                        <li>Python Flask</li>
-                        <li>APIs REST e integrações</li>
-                    </ul>
-
-                    <a href="{{ url_for('curriculo.especialista') }}">
-                        Ver perfil profissional <i class="bi bi-arrow-right"></i>
-                    </a>
-                </article>
-
-                <article class="platform-service-card">
-                    <div class="platform-service-icon">
-                        <i class="bi bi-database-check"></i>
-                    </div>
-
-                    <h3>Dados, SQL e BI</h3>
-
-                    <p>
-                        Forte atuação com bancos de dados, modelagem, consultas, relatórios, dashboards
-                        e transformação de dados em indicadores úteis para tomada de decisão.
-                    </p>
-
-                    <ul class="mt-3 mb-4">
-                        <li>SQL Server</li>
-                        <li>Oracle</li>
-                        <li>Power BI</li>
-                        <li>Modelagem de dados</li>
-                        <li>Relatórios gerenciais</li>
-                    </ul>
-
-                    <a href="{{ url_for('curriculo.especialista') }}">
-                        Conhecer trajetória <i class="bi bi-arrow-right"></i>
-                    </a>
-                </article>
-
-                <article class="platform-service-card">
-                    <div class="platform-service-icon">
-                        <i class="bi bi-cpu"></i>
-                    </div>
-
-                    <h3>IA aplicada ao desenvolvimento</h3>
-
-                    <p>
-                        Uso de IA para acelerar desenvolvimento, melhorar textos, criar assistentes,
-                        apoiar análise de código, modernização de telas e automação de processos.
-                    </p>
-
-                    <ul class="mt-3 mb-4">
-                        <li>Assistentes de texto</li>
-                        <li>Geração de checklists</li>
-                        <li>Melhoria de mensagens</li>
-                        <li>Produtividade com Codex</li>
-                        <li>Automação de fluxos</li>
-                    </ul>
-
-                    <a href="#contato">
-                        Conversar sobre IA <i class="bi bi-arrow-right"></i>
-                    </a>
-                </article>
-
-            </div>
-        </div>
-    </section>
-
-    <section class="platform-section platform-testimonials">
-        <div class="container">
-            <div class="platform-section-heading">
-                <span class="platform-kicker">Posicionamento</span>
-                <h2>Soluções simples, práticas e criadas a partir de problemas reais</h2>
-                <p>
-                    A proposta da DirectTI é construir sistemas com foco em uso prático, clareza visual,
-                    organização de processos e evolução contínua.
-                </p>
-            </div>
-
-            <div class="platform-testimonial-grid">
-
-                <article>
-                    <p>
-                        “O DirectOS nasceu para resolver uma dor comum de prestadores de serviço:
-                        organizar clientes, OS, pagamentos e comunicação em um único lugar.”
-                    </p>
-                    <strong>DirectOS</strong>
-                    <span>Produto principal</span>
-                </article>
-
-                <article>
-                    <p>
-                        “O sistema financeiro começou como uso pessoal, mas possui base para evoluir
-                        para controle financeiro simples para pequenos negócios.”
-                    </p>
-                    <strong>Financeiro</strong>
-                    <span>Produto em evolução</span>
-                </article>
-
-                <article>
-                    <p>
-                        “O FutPlay explora uma frente diferente: comunidade, futebol, palpites,
-                        rankings e participação em campeonatos.”
-                    </p>
-                    <strong>FutPlay</strong>
-                    <span>Projeto em validação</span>
-                </article>
-
-            </div>
-        </div>
-    </section>
-
-    <section id="contato" class="platform-section platform-articles">
-        <div class="container">
-            <div class="platform-section-heading">
-                <span class="platform-kicker">Contato</span>
-                <h2>Vamos conversar sobre sistemas, automação ou produtos digitais?</h2>
-                <p>
-                    Entre em contato para conhecer o DirectOS, falar sobre desenvolvimento sob medida
-                    ou acompanhar a evolução dos produtos da DirectTI.
-                </p>
-            </div>
-
-            <div class="platform-article-grid">
-
-                <article>
-                    <span>Produto</span>
-                    <h3>Quero implantar o DirectOS</h3>
-                    <p>
-                        Solicite uma implantação assistida para configurar o DirectOS conforme sua operação
-                        e iniciar o uso com acompanhamento direto.
-                    </p>
-                    <a href="{{ directos_implantacao_url }}">
-                        Solicitar implantação assistida <i class="bi bi-arrow-right"></i>
-                    </a>
-                </article>
-
-                <article>
-                    <span>Portfólio</span>
-                    <h3>Ver perfil profissional</h3>
-                    <p>
-                        Conheça a experiência técnica, projetos, tecnologias e trajetória profissional
-                        por trás da DirectTI.
-                    </p>
-                    <a href="{{ url_for('curriculo.especialista') }}">
-                        Ver currículo <i class="bi bi-arrow-right"></i>
-                    </a>
-                </article>
-
-                <article>
-                    <span>Projeto</span>
-                    <h3>Solicitar desenvolvimento</h3>
-                    <p>
-                        Precisa de um portal, sistema interno, dashboard ou automação? Podemos avaliar
-                        o melhor caminho para sua operação.
-                    </p>
-                    <a href="{{ url_for('empresa.contato') }}">
-                        Falar sobre projeto <i class="bi bi-arrow-right"></i>
-                    </a>
-                </article>
-
-            </div>
-        </div>
-    </section>
-
-    <section class="platform-final-cta">
-        <div class="container">
-            <h2>DirectTI: tecnologia prática para transformar ideias em sistemas reais.</h2>
-
-            <p>
-                Comece conhecendo o DirectOS ou navegue pelo portfólio técnico para ver como as soluções
-                estão sendo construídas.
-            </p>
-
-            <div>
-                <a href="{{ directos_implantacao_url }}" class="btn btn-warning fw-bold">
-                    Solicitar implantação assistida
-                </a>
-
-                <a href="{{ url_for('curriculo.especialista') }}" class="btn btn-outline-light fw-bold">
-                    Ver portfólio técnico
-                </a>
-            </div>
-        </div>
-    </section>
-
 </main>
 {% endblock %}

@@ -3,6 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if request.endpoint == 'main.index' %}
+    <title>Finance Control | Controle Financeiro Pessoal</title>
+    <meta name="description" content="Organize entradas, despesas, carteiras, assinaturas recorrentes e metas financeiras em um só lugar, sem depender de planilhas.">
+    <meta property="og:title" content="Finance Control | Controle Financeiro Pessoal">
+    <meta property="og:description" content="Organize suas finanças, contas e metas em um só lugar.">
+    {% else %}
     <title>Direct TI | {{ titulo_pagina|default('Plataforma de Servicos Digitais') }}</title>
     <meta name="description" content="Plataforma de gest&atilde;o financeira, consultoria de curr&iacute;culos e desenvolvimento de solu&ccedil;&otilde;es digitais sob medida.">
     <meta name="keywords" content="Gest&atilde;o Financeira, Plataforma Digital, Consultoria de Curr&iacute;culos, Desenvolvimento sob Medida, Direct TI">
@@ -10,6 +16,7 @@
     <meta property="og:title" content="Direct TI - Plataforma de Servi&ccedil;os Digitais">
     <meta property="og:description" content="Gest&atilde;o financeira, perfis profissionais e portais digitais sob medida.">
     <meta property="og:image" content="{{ url_for('static', filename='img/platform-hero.png') }}">
+    {% endif %}
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
@@ -282,10 +289,23 @@
     {% set admin_menu_ativo = endpoint.startswith('dashboard.') or endpoint.startswith('sistema_admin.') or endpoint.startswith('financas.') or endpoint.startswith('assinaturas.') or endpoint.startswith('metas.') or endpoint.startswith('agenda.') or endpoint.startswith('tarefas.') or endpoint.startswith('veiculos.') or endpoint.startswith('garantias.') or (usa_curriculo and (endpoint.startswith('projetos_admin.') or (endpoint.startswith('experiencias_admin.') and endpoint != 'experiencias_admin.trajetoria_publica') or endpoint == 'admin.editar_experiencia' or endpoint.startswith('formacao_admin.') or endpoint.startswith('habilidades_admin.') or endpoint.startswith('certificacoes_admin.') or endpoint.startswith('curriculo.'))) %}
     {% set app_shell_ativo = current_user.is_authenticated and admin_menu_ativo %}
 
+    {% if current_user.is_authenticated %}
+    <div id="global-loading-overlay" aria-hidden="true">
+        <div class="global-loading-card" role="status" aria-live="polite" aria-atomic="true">
+            <div class="global-loading-visual" aria-hidden="true">
+                {# Substitua o span por uma img para usar um GIF de carregamento. #}
+                <span class="global-loading-spinner"></span>
+            </div>
+            <p id="global-loading-text">Salvando...</p>
+        </div>
+    </div>
+    <script src="{{ url_for('static', filename='js/global-loading.js') }}"></script>
+    {% endif %}
+
     {% if app_shell_ativo %}
     <div class="app-shell">
         <div class="app-mobile-top">
-            <a href="{{ url_for('dashboard.index') }}">DIRECT<span class="brand-accent"> TI</span></a>
+            <a href="{{ url_for('dashboard.index') }}">FINANCE<span class="brand-accent"> CONTROL</span></a>
             <button class="btn btn-sm btn-outline-light" type="button" data-bs-toggle="collapse" data-bs-target="#appSidebarNav" aria-controls="appSidebarNav" aria-expanded="false" aria-label="Abrir menu do app">
                 <i class="bi bi-list"></i>
             </button>
@@ -293,10 +313,10 @@
 
         <aside id="appSidebarNav" class="app-sidebar collapse d-lg-block">
             <div>
-                <a class="app-brand" href="{{ url_for('dashboard.index') }}" aria-label="Direct TI - App">
-                    DIRECT<span> TI</span>
+                <a class="app-brand" href="{{ url_for('dashboard.index') }}" aria-label="Finance Control - App">
+                    FINANCE<span> CONTROL</span>
                 </a>
-                <div class="app-brand-caption">Portal de gest&atilde;o</div>
+                <div class="app-brand-caption">Gest&atilde;o financeira</div>
             </div>
 
             <div class="app-user-card">
@@ -497,8 +517,8 @@
     <nav class="navbar navbar-expand-lg navbar-dark sticky-top shadow site-navbar">
         {% set public_anchor_prefix = '' if endpoint == 'main.index' else url_for('main.index') %}
         <div class="container">
-            <a class="navbar-brand fw-bold fs-3" href="{{ url_for('main.index') }}" aria-label="Direct TI - In&iacute;cio">
-                DIRECT<span class="brand-accent"> TI</span>
+            <a class="navbar-brand fw-bold fs-4" href="{{ url_for('main.index') }}" aria-label="Finance Control - Início">
+                FINANCE<span class="text-warning"> CONTROL</span>
             </a>
 
             <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Abrir menu">
@@ -508,30 +528,29 @@
             <div class="collapse navbar-collapse" id="mainNav">
                 <ul class="navbar-nav ms-auto align-items-lg-center">
                     <li class="nav-item">
-                        <a class="nav-link px-lg-3" href="{{ public_anchor_prefix }}#produtos">
-                            Produtos
+                        <a class="nav-link px-lg-3" href="{{ public_anchor_prefix }}#recursos">
+                            Recursos
                         </a>
                     </li>
 
                     <li class="nav-item">
-                        <a class="nav-link px-lg-3 {{ 'active' if endpoint == 'main.index' else '' }}"
-                        href="{{ public_anchor_prefix }}#directos"
-                        {% if endpoint == 'main.index' %}aria-current="page"{% endif %}>
-                            DirectOS
-                        </a>
-                    </li>
-
-                    <li class="nav-item">
-                        <a class="nav-link px-lg-3" href="{{ public_anchor_prefix }}#contato">
-                            Contato
+                        <a class="nav-link px-lg-3" href="{{ public_anchor_prefix }}#como-funciona">
+                            Como funciona
                         </a>
                     </li>
 
                     {% if current_user.is_authenticated %}
                     <li class="nav-item ms-lg-3">
-                        <a class="nav-platform-login" href="{{ url_for('dashboard.index') }}">
-                            Acessar painel
+                        <a class="btn btn-warning fw-bold" href="{{ url_for('financas.dashboard') }}">
+                            Ir para o Dashboard
                         </a>
+                    </li>
+                    {% else %}
+                    <li class="nav-item ms-lg-3 my-2 my-lg-0">
+                        <a class="btn btn-warning fw-bold" href="{{ url_for('admin.login', next=url_for('financas.dashboard')) }}">Entrar</a>
+                    </li>
+                    <li class="nav-item ms-lg-2">
+                        <a class="btn btn-outline-light" href="{{ url_for('admin.cadastro') }}">Criar conta</a>
                     </li>
                     {% endif %}
                 </ul>
@@ -551,10 +570,15 @@
 
     <footer class="bg-dark text-white-50 py-4 mt-5 border-top border-secondary">
         <div class="container text-center">
+            {% if endpoint == 'main.index' %}
+            <p class="small mb-0 text-uppercase fw-bold">Finance Control — Controle Financeiro Pessoal</p>
+            <small>Suas finanças, contas e metas em um só lugar &copy; 2026</small>
+            {% else %}
             <p class="small mb-0 text-uppercase fw-bold">
                 Direct TI - Plataforma de Servi&ccedil;os Digitais
             </p>
             <small>Gest&atilde;o financeira, curr&iacute;culos e solu&ccedil;&otilde;es digitais sob medida &copy; 2026</small>
+            {% endif %}
         </div>
     </footer>
     {% endif %}

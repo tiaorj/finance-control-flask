@@ -320,6 +320,7 @@ function salvarEdicaoRenda(id) {
         valor_real: document.getElementById(`real-edit-${id}`).value
     };
 
+    if (window.showLoading?.('Salvando...') === false) return;
     fetch(rendaRouteWithId(rendaRoutes.editar, id), {
         method: 'POST',
         headers: {
@@ -332,7 +333,12 @@ function salvarEdicaoRenda(id) {
     .then(data => {
         if (data.success) location.reload();
         else alert("Erro ao salvar: " + (data.message || "não foi possível atualizar a renda."));
-    });
+    })
+    .catch(error => {
+        console.error('Erro ao salvar renda:', error);
+        alert('Não foi possível salvar a renda. Tente novamente.');
+    })
+    .finally(() => window.hideLoading?.());
 }
 
 function cancelarEdicaoRenda(id) {
@@ -341,6 +347,7 @@ function cancelarEdicaoRenda(id) {
 
 function deletarRenda(id) {
     if (!confirm("Tem certeza que deseja excluir esta renda?")) return;
+    if (window.showLoading?.('Excluindo...') === false) return;
     fetch(rendaRouteWithId(rendaRoutes.deletar, id), {
         method: 'POST',
         headers: { 'X-CSRFToken': window.csrfToken }
@@ -349,7 +356,12 @@ function deletarRenda(id) {
     .then(data => {
         if (data.success) document.getElementById(`linha-renda-${id}`).remove();
         else alert("Erro ao excluir renda.");
-    });
+    })
+    .catch(error => {
+        console.error('Erro ao excluir renda:', error);
+        alert('Não foi possível excluir a renda. Tente novamente.');
+    })
+    .finally(() => window.hideLoading?.());
 }
 </script>
 {% endblock %}
