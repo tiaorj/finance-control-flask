@@ -1,3 +1,257 @@
+/* Cabeçalho do fluxo financeiro e seletor de período. */
+.finance-toolbar,
+.finance-toolbar-heading,
+.finance-toolbar-actions,
+.finance-period,
+.finance-period-control {
+    align-items: center;
+    display: flex;
+}
+
+.finance-toolbar {
+    flex-wrap: wrap;
+    gap: 1rem 1.5rem;
+    justify-content: space-between;
+}
+
+.finance-toolbar-heading {
+    flex-wrap: wrap;
+    gap: .75rem 1.25rem;
+    min-width: 0;
+}
+
+.finance-toolbar-heading h2 {
+    font-size: 1.75rem;
+}
+
+.finance-toolbar-actions {
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-left: auto;
+}
+
+.finance-toolbar-actions > *,
+.finance-view-toggle .btn {
+    flex-shrink: 0;
+}
+
+.finance-toolbar-actions .btn {
+    align-items: center;
+    display: inline-flex;
+    justify-content: center;
+    min-height: 42px;
+    white-space: nowrap;
+}
+
+.finance-toolbar-actions form {
+    margin: 0;
+}
+
+.finance-view-toggle {
+    background: #e9eef5;
+    border-radius: 8px;
+    padding: 3px;
+}
+
+.finance-view-toggle .btn {
+    border: 0;
+    border-radius: 6px !important;
+    color: #64748b;
+    min-height: 36px;
+}
+
+.finance-view-toggle .btn.active {
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, .1);
+    color: #0d6efd;
+}
+
+.finance-period {
+    flex-wrap: wrap;
+    gap: .5rem;
+    max-width: 100%;
+    position: relative;
+}
+
+.finance-period-control {
+    background: #fff;
+    border: 1px solid #dbe2ea;
+    border-radius: 10px;
+    padding: 3px;
+}
+
+.finance-period button {
+    font: inherit;
+}
+
+.finance-period-arrow,
+.finance-period-trigger,
+.finance-period-today {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    color: #475569;
+    display: inline-flex;
+    justify-content: center;
+    min-height: 38px;
+    text-decoration: none;
+}
+
+.finance-period-arrow {
+    flex: 0 0 36px;
+    width: 36px;
+}
+
+.finance-period-trigger {
+    color: #0f172a;
+    font-weight: 600 !important;
+    gap: .6rem;
+    padding: .35rem .65rem;
+    white-space: nowrap;
+}
+
+.finance-period-trigger > .bi-calendar3 {
+    color: #0d6efd;
+}
+
+.finance-period-chevron {
+    color: #64748b;
+    font-size: .7rem;
+}
+
+.finance-period-trigger[aria-expanded="true"] .finance-period-chevron {
+    transform: rotate(180deg);
+}
+
+.finance-period-today {
+    font-size: .85rem !important;
+    padding: .35rem .6rem;
+}
+
+.finance-period-arrow:hover,
+.finance-period-trigger:hover,
+.finance-period-today:not(:disabled):hover {
+    background: #eef5ff;
+    color: #0d6efd;
+}
+
+.finance-period button:disabled {
+    cursor: default;
+    opacity: .4;
+}
+
+.finance-period :is(button, a):focus-visible {
+    outline: 3px solid rgba(13, 110, 253, .45);
+    outline-offset: 2px;
+}
+
+.finance-period-popover {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    box-shadow: 0 14px 40px rgba(15, 23, 42, .14);
+    left: 0;
+    padding: .85rem;
+    position: absolute;
+    top: calc(100% + .5rem);
+    width: min(304px, calc(100vw - 2rem));
+    z-index: 1040;
+}
+
+.finance-period-popover[hidden] {
+    display: none;
+}
+
+.finance-period-year-nav {
+    align-items: center;
+    color: #0f172a;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: .65rem;
+}
+
+.finance-period-months {
+    display: grid;
+    gap: .4rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.finance-period-month {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: #475569;
+    min-height: 44px;
+}
+
+.finance-period-month:hover {
+    background: #eef5ff;
+    color: #0d6efd;
+}
+
+.finance-period-month.is-current {
+    border-color: #9ec5fe;
+    color: #0d6efd;
+}
+
+.finance-period-month.is-selected {
+    background: #0d6efd;
+    border-color: #0d6efd;
+    color: #fff;
+    font-weight: 700;
+}
+
+.finance-period-footer {
+    border-top: 1px solid #eef2f6;
+    margin-top: .85rem;
+    padding-top: .65rem;
+    text-align: center;
+}
+
+.finance-period-footer button {
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    color: #0d6efd;
+    font-size: .85rem;
+    min-height: 38px;
+    width: 100%;
+}
+
+.finance-period-footer button:hover {
+    background: #eef5ff;
+}
+
+@media (max-width: 767.98px) {
+    .finance-toolbar-heading,
+    .finance-toolbar-actions {
+        width: 100%;
+    }
+
+    .finance-toolbar-actions > :is(a, form) {
+        flex: 1 1 auto;
+    }
+
+    .finance-toolbar-actions form .btn {
+        width: 100%;
+    }
+
+    .finance-view-toggle {
+        flex: 1 0 100%;
+    }
+
+    .finance-period-trigger {
+        font-size: .875rem !important;
+        gap: .4rem;
+        padding-inline: .4rem;
+    }
+
+    .finance-period {
+        gap: .25rem;
+    }
+}
+
 :root {
     /* Cores da Empresa (Directi) */
     --directi-blue: #003366;

@@ -143,10 +143,6 @@
         width: 12px;
     }
 
-    .action-bar {
-        gap: .5rem;
-    }
-
     .wallet-grid {
         align-items: stretch;
         display: flex;
@@ -296,20 +292,6 @@
             min-height: auto;
         }
 
-        .action-bar {
-            align-items: stretch !important;
-            flex-direction: column;
-        }
-
-        .action-bar .btn,
-        .action-bar form {
-            width: 100%;
-        }
-
-        .action-bar form .btn {
-            width: 100%;
-        }
-
         .wallet-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -349,32 +331,64 @@
 
 <div class="finance-page py-4">
     <div class="container-fluid">
-        <div class="d-flex flex-wrap justify-content-between align-items-start mb-3 gap-3">
-            <div>
-                <h2 class="fw-bold text-dark mb-1">
+        <div class="finance-toolbar mb-4">
+            <div class="finance-toolbar-heading">
+                <h2 class="fw-bold text-dark mb-0">
                     <i class="bi bi-wallet2 me-2"></i>Controle Financeiro
                 </h2>
-                <div class="text-muted">{{ nome_mes_sel }}/{{ ano_sel }}</div>
+                <div class="finance-period" id="financePeriod" data-month="{{ mes_sel }}" data-year="{{ ano_sel }}"
+                     data-dashboard-url="{{ url_for('financas.dashboard') }}">
+                    <div class="finance-period-control" role="group" aria-label="Período financeiro">
+                        <a href="{{ url_for('financas.dashboard', mes=mes_anterior, ano=ano_anterior, visao=visao_financeira) }}"
+                           class="finance-period-arrow" data-period-link data-month="{{ mes_anterior }}" data-year="{{ ano_anterior }}"
+                           aria-label="Mês anterior"><i class="bi bi-chevron-left" aria-hidden="true"></i></a>
+                        <button type="button" class="finance-period-trigger" id="financePeriodTrigger"
+                                aria-haspopup="dialog" aria-expanded="false" aria-controls="financePeriodPopover">
+                            <i class="bi bi-calendar3" aria-hidden="true"></i>
+                            <span>{{ nome_mes_sel }} {{ ano_sel }}</span>
+                            <i class="bi bi-chevron-down finance-period-chevron" aria-hidden="true"></i>
+                        </button>
+                        <a href="{{ url_for('financas.dashboard', mes=mes_proximo, ano=ano_proximo, visao=visao_financeira) }}"
+                           class="finance-period-arrow" data-period-link data-month="{{ mes_proximo }}" data-year="{{ ano_proximo }}"
+                           aria-label="Próximo mês"><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+                    </div>
+                    <button type="button" class="finance-period-today" id="financePeriodToday">Hoje</button>
+                    <div class="finance-period-popover" id="financePeriodPopover" role="dialog"
+                         aria-label="Selecionar mês e ano" hidden>
+                        <div class="finance-period-year-nav">
+                            <button type="button" class="finance-period-arrow" id="financeYearPrevious" aria-label="Ano anterior">
+                                <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                            </button>
+                            <strong id="financePeriodYear" aria-live="polite">{{ ano_sel }}</strong>
+                            <button type="button" class="finance-period-arrow" id="financeYearNext" aria-label="Próximo ano">
+                                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <div class="finance-period-months">
+                            {% for num, nome in meses %}
+                            <button type="button" class="finance-period-month" data-period-month="{{ num }}" data-month-name="{{ nome }}">
+                                {{ ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'][num - 1] }}
+                            </button>
+                            {% endfor %}
+                        </div>
+                        <div class="finance-period-footer">
+                            <button type="button" id="financePeriodCurrent">Ir para o mês atual</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <div class="d-flex flex-wrap align-items-center action-bar">
-                <div class="btn-group" role="group" aria-label="Vis&atilde;o financeira">
+            <div class="finance-toolbar-actions">
+                <div class="btn-group finance-view-toggle" role="group" aria-label="Vis&atilde;o financeira">
                     <a href="{{ url_for('financas.dashboard', mes=mes_sel, ano=ano_sel, visao='individual') }}"
+                       data-finance-view="individual" aria-current="{{ 'true' if visao_financeira == 'individual' else 'false' }}"
                        class="btn btn-outline-secondary {% if visao_financeira == 'individual' %}active{% endif %}">
                         <i class="bi bi-person me-1"></i>Individual
                     </a>
                     <a href="{{ url_for('financas.dashboard', mes=mes_sel, ano=ano_sel, visao='familia') }}"
+                       data-finance-view="familia" aria-current="{{ 'true' if modo_familia else 'false' }}"
                        class="btn btn-outline-secondary {% if modo_familia %}active{% endif %}">
                         <i class="bi bi-people me-1"></i>Fam&iacute;lia
-                    </a>
-                </div>
-                <div class="btn-group" role="group" aria-label="Navegação por mês">
-                    <a href="{{ url_for('financas.dashboard', mes=mes_anterior, ano=ano_anterior, visao=visao_financeira) }}" class="btn btn-outline-secondary">
-                        <i class="bi bi-chevron-left"></i>
-                    </a>
-                    <a href="{{ url_for('financas.dashboard', visao=visao_financeira) }}" class="btn btn-outline-primary fw-bold">Hoje</a>
-                    <a href="{{ url_for('financas.dashboard', mes=mes_proximo, ano=ano_proximo, visao=visao_financeira) }}" class="btn btn-outline-secondary">
-                        <i class="bi bi-chevron-right"></i>
                     </a>
                 </div>
 
@@ -392,39 +406,10 @@
                     </button>
                 </form>
 
-                <a href="{{ url_for('financas.lancamentos_recorrentes') }}" class="btn btn-outline-primary">
+                <a href="{{ url_for('financas.lancamentos_recorrentes') }}" class="btn btn-outline-secondary">
                     <i class="bi bi-arrow-repeat me-1"></i>Despesas fixas
                 </a>
             </div>
-        </div>
-
-        <div class="finance-card bg-white p-3 mb-4">
-            <form id="formFiltro" method="GET" class="row g-2 align-items-end">
-                <input type="hidden" name="visao" value="{{ visao_financeira }}">
-                <div class="col-sm-6 col-md-3 col-xl-2">
-                    <label for="selectMes" class="form-label small fw-bold text-muted mb-1">Mês</label>
-                    <select name="mes" id="selectMes" class="form-select form-select-sm" onchange="atualizarLinkNovoGasto(); this.form.submit()">
-                        {% for num, nome in meses %}
-                            <option value="{{ num }}" {% if num == mes_sel %}selected{% endif %}>{{ nome }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="col-sm-6 col-md-3 col-xl-2">
-                    <label for="selectAno" class="form-label small fw-bold text-muted mb-1">Ano</label>
-                    <select name="ano" id="selectAno" class="form-select form-select-sm" onchange="atualizarLinkNovoGasto(); this.form.submit()">
-                        {% for a in anos %}
-                            <option value="{{ a }}" {% if a == ano_sel %}selected{% endif %}>{{ a }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="col-md-auto ms-md-auto">
-                    <a href="{{ url_for('financas.dashboard', visao=visao_financeira) }}" class="btn btn-sm btn-link text-decoration-none text-muted">
-                        <i class="bi bi-arrow-clockwise me-1"></i>Resetar período
-                    </a>
-                </div>
-            </form>
         </div>
 
         {% if modo_familia %}
@@ -1240,16 +1225,109 @@ function routeWithId(template, id) {
     return template.replace('/0', `/${id}`);
 }
 
-function atualizarLinkNovoGasto() {
-    const mes = document.getElementById('selectMes')?.value;
-    const ano = document.getElementById('selectAno')?.value;
-    const btn = document.getElementById('btnNovoGasto');
+function inicializarSeletorPeriodo() {
+    const picker = document.getElementById('financePeriod');
+    if (!picker) return;
+    const selectedMonth = Number(picker.dataset.month);
+    const selectedYear = Number(picker.dataset.year);
+    // Mesma referência de calendário usada pelo financeiro no servidor.
+    const todayParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Sao_Paulo', month: 'numeric', year: 'numeric'
+    }).formatToParts(new Date());
+    const currentMonth = Number(todayParts.find(part => part.type === 'month').value);
+    const currentYear = Number(todayParts.find(part => part.type === 'year').value);
+    let visibleYear = selectedYear;
+    const trigger = document.getElementById('financePeriodTrigger');
+    const popover = document.getElementById('financePeriodPopover');
+    const yearLabel = document.getElementById('financePeriodYear');
+    const previousYear = document.getElementById('financeYearPrevious');
+    const nextYear = document.getElementById('financeYearNext');
+    const monthButtons = [...picker.querySelectorAll('[data-period-month]')];
+    const todayButton = document.getElementById('financePeriodToday');
 
-    if (!mes || !ano || !btn) return;
-    btn.setAttribute('href', `${financeRoutes.adicionarGasto}?mes=${mes}&ano=${ano}`);
+    function periodUrl(month, year) {
+        const url = new URL(picker.dataset.dashboardUrl, window.location.origin);
+        url.search = window.location.search;
+        url.searchParams.set('mes', month);
+        url.searchParams.set('ano', year);
+        return url.href;
+    }
+
+    picker.querySelectorAll('[data-period-link]').forEach(link => {
+        link.href = periodUrl(link.dataset.month, link.dataset.year);
+    });
+    document.querySelectorAll('[data-finance-view]').forEach(link => {
+        const url = new URL(periodUrl(selectedMonth, selectedYear));
+        url.searchParams.set('visao', link.dataset.financeView);
+        link.href = url.href;
+    });
+
+    function renderMonths() {
+        yearLabel.textContent = visibleYear;
+        previousYear.disabled = visibleYear <= 1;
+        nextYear.disabled = visibleYear >= 9999;
+        monthButtons.forEach(button => {
+            const month = Number(button.dataset.periodMonth);
+            const selected = month === selectedMonth && visibleYear === selectedYear;
+            const current = month === currentMonth && visibleYear === currentYear;
+            button.classList.toggle('is-selected', selected);
+            button.classList.toggle('is-current', current);
+            button.setAttribute('aria-pressed', String(selected));
+            if (current) button.setAttribute('aria-current', 'date');
+            else button.removeAttribute('aria-current');
+            button.setAttribute('aria-label', `${button.dataset.monthName} ${visibleYear}${current ? ', mês atual' : ''}`);
+        });
+    }
+
+    function closePopover(restoreFocus = false) {
+        popover.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) trigger.focus();
+    }
+
+    trigger.addEventListener('click', () => {
+        if (!popover.hidden) return closePopover();
+        visibleYear = selectedYear;
+        renderMonths();
+        popover.hidden = false;
+        trigger.setAttribute('aria-expanded', 'true');
+        monthButtons[selectedMonth - 1].focus();
+    });
+    previousYear.addEventListener('click', () => {
+        visibleYear = Math.max(1, visibleYear - 1);
+        renderMonths();
+    });
+    nextYear.addEventListener('click', () => {
+        visibleYear = Math.min(9999, visibleYear + 1);
+        renderMonths();
+    });
+    monthButtons.forEach(button => button.addEventListener('click', () => {
+        closePopover();
+        window.location.assign(periodUrl(Number(button.dataset.periodMonth), visibleYear));
+    }));
+    function goToCurrentMonth() {
+        closePopover();
+        window.location.assign(periodUrl(currentMonth, currentYear));
+    }
+    todayButton.disabled = selectedMonth === currentMonth && selectedYear === currentYear;
+    todayButton.addEventListener('click', goToCurrentMonth);
+    document.getElementById('financePeriodCurrent').addEventListener('click', goToCurrentMonth);
+    document.addEventListener('click', event => {
+        if (!picker.contains(event.target)) closePopover();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !popover.hidden) {
+            event.preventDefault();
+            closePopover(true);
+        }
+    });
+    picker.addEventListener('focusout', event => {
+        if (!picker.contains(event.relatedTarget)) closePopover();
+    });
+    renderMonths();
 }
 
-window.addEventListener('DOMContentLoaded', atualizarLinkNovoGasto);
+window.addEventListener('DOMContentLoaded', inicializarSeletorPeriodo);
 
 function atualizarCamposEdicaoStatus() {
     const pago = document.getElementById('editarPago')?.value === '1';
