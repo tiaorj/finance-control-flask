@@ -19,7 +19,8 @@ from services.financeiro.fluxo_caixa import (
 )
 
 from services.financeiro.projecoes import (
-    Evento, PRAZOS, carregar_eventos, comparar_cenarios, fim_projecao, projetar,
+    PRAZOS, carregar_eventos, comparar_cenarios, composicao, composicao_mensal, eventos_efetivos,
+    fim_projecao, projetar,
 )
 from services.financeiro.reservas import obter_reserva, salvar_reserva
 from services.financeiro.simulacoes import TIPOS, eventos_simulados
@@ -819,29 +820,17 @@ def montar_fluxo_caixa_diario(cursor, usuario_id, mes, ano, saldo_atual, usuario
     inicio = date(ano, mes, 1)
     fim = date(ano, mes, calendar.monthrange(ano, mes)[1])
     inicial = dinheiro(saldo_atual)
-    efetivos = []
-    if inicio <= hoje:
-        for tabela, campo, tipo, sinal in (
-            ('FIN_Rendas', 'DataRecebimentoEfetivo', 'receita', 1),
-            ('FIN_Lancamentos', 'DataPagamento', 'despesa', -1),
-        ):
-            cursor.execute(f"""
-                SELECT {campo} AS Dia, ValorReal FROM {tabela}
-                WHERE UsuarioId = ? AND {campo} BETWEEN ? AND ?
-            """, (usuario_id, inicio, min(fim, hoje)))
-            efetivos.extend(Evento(normalizar_data(r.Dia), sinal*dinheiro(r.ValorReal), tipo, 'efetivo')
-                             for r in cursor.fetchall())
-        inicial -= sum((evento.valor for evento in efetivos), ZERO)
-
-    if fim >= hoje:
-        previstos = carregar_eventos(cursor, usuarios, hoje, fim)
-        if inicio > hoje:
-            inicial += sum((evento.valor for evento in previstos if evento.dia < inicio), ZERO)
-        efetivos.extend(previstos)
-
-    resultado = projetar(inicial, efetivos, inicio, fim)
+    efetivos = eventos_efetivos(cursor, [usuario_id], inicio, min(fim, hoje)) if inicio <= hoje else []
+    inicial -= sum((evento.valor for evento in efetivos), ZERO)
+    previstos = carregar_eventos(cursor, usuarios, hoje, fim) if fim >= hoje else []
+    saldo_composicao = inicial
+    if inicio > hoje:
+        inicial += sum((evento.valor for evento in previstos if evento.dia < inicio), ZERO)
+    todos_eventos = efetivos + previstos
+    resultado = projetar(inicial, todos_eventos, inicio, fim)
     dias = resultado['dias']
     return {
+        'composicao': composicao(saldo_composicao, todos_eventos),
         'labels': [d['data'].strftime('%d/%m') for d in dias],
         'saldos': [float(d['saldo']) for d in dias],
         'entradas': [float(d['entradas']) for d in dias],
@@ -1753,6 +1742,7 @@ def planejamento():
 
     fim_custom = request.args.get('fim', '')
     simulacoes = []
+    incluir_atrasadas = request.form.get('incluir_receitas_atrasadas') == '1'
     fim = None
     try:
         fim = fim_projecao(hoje, prazo, date.fromisoformat(fim_custom) if prazo == 'custom' and fim_custom else None)
@@ -1773,7 +1763,10 @@ def planejamento():
         reserva = obter_reserva(cursor, usuario_id)
         original, simulado = comparar_cenarios(
             cursor, usuarios or [usuario_id], hoje, fim, reserva, simulacoes, usuarios_saldo=[usuario_id],
+            incluir_receitas_atrasadas=incluir_atrasadas,
         )
+        mensal = composicao_mensal(cursor, usuarios or [usuario_id], hoje.replace(day=1), original['inicial'])
+        mensal['fontes'] = original['composicao']['fontes']
 
     grafico = {
         'datas': [hoje.strftime('%d/%m/%Y')] + [dia['data'].strftime('%d/%m/%Y') for dia in original['dias']],
@@ -1782,7 +1775,8 @@ def planejamento():
         'simulado': ([float(simulado['inicial'])] + [float(dia['saldo']) for dia in simulado['dias']]) if simulado else [],
     }
     return render_template('financas/planejamento.html', hoje=hoje, fim=fim, prazo=prazo, prazos=PRAZOS,
-                           tipos=TIPOS, visao=visao, original=original, simulado=simulado, grafico=grafico)
+                           tipos=TIPOS, visao=visao, original=original, simulado=simulado, grafico=grafico,
+                           mensal=mensal, incluir_atrasadas=incluir_atrasadas)
 
 
 @financas_bp.route('/dashboard')
@@ -1800,6 +1794,7 @@ def dashboard():
     visao_financeira = 'familia' if request.args.get('visao') == 'familia' else 'individual'
     modo_familia = visao_financeira == 'familia'
     hoje = hoje_financeiro()
+    mes_corrente = (ano_sel, mes_sel) == (hoje.year, hoje.month)
 
     with get_db_cursor() as cursor:
         sincronizar_assinaturas_periodo(cursor, usuario_id, mes_sel, ano_sel)
@@ -1868,6 +1863,17 @@ def dashboard():
             hoje=hoje,
         )
 
+        if mes_corrente:
+            composicao_card = composicao_mensal(cursor, usuarios_financeiro, hoje.replace(day=1), saldo_bancario)
+            composicao_card['fontes'] = resumo_planejamento['composicao']['fontes']
+            rendas_a_receber = composicao_card['receitas']
+            contas_pendentes_mes = composicao_card['despesas']
+            rendas_previstas = rendas_recebidas + rendas_a_receber
+        else:
+            composicao_card = fluxo_caixa['composicao']
+            if (ano_sel, mes_sel) > (hoje.year, hoje.month):
+                composicao_card['fontes'] = resumo_planejamento['composicao']['fontes']
+
         cursor.execute(f"""
             SELECT TOP 6 
                 AnoReferencia, 
@@ -1928,7 +1934,7 @@ def dashboard():
 
     caixa_disponivel = saldo_bancario
     saldo_em_caixa_real = caixa_disponivel + rendas_a_receber
-    sobra_prevista = fluxo_caixa['saldo_final']
+    sobra_prevista = composicao_card['final']
 
     labels_grafico = [d['Nome'] for d in ranking_categorias]
     valores_grafico = [float(d['Total']) for d in ranking_categorias]
@@ -1958,6 +1964,8 @@ def dashboard():
                            pagas=pagas_acumuladas,
                            pendentes=contas_pendentes_mes,
                            sobra=sobra_prevista,
+                           mes_corrente=mes_corrente,
+                           composicao_card=composicao_card,
                            pagas_mes=pagas_mes,
                            lancamentos=lancamentos,
                            labels_grafico=labels_grafico,

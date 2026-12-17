@@ -17,11 +17,11 @@ def eventos_simulados(tipo, valor, dia, inicio, fim, mensal=False):
         raise ValueError('Confira o tipo, o valor e a data do ajuste simulado.')
     categoria = 'receita' if tipo in ('receita', 'salario') else 'despesa'
     valor = dinheiro(valor) if tipo in ('receita', 'salario', 'reducao') else -dinheiro(valor)
-    eventos = [Evento(dia, valor, categoria, 'simulacao')]
+    eventos = [Evento(dia, valor, categoria, 'Simulação', dia.replace(day=1), TIPOS[tipo], dia)]
     if mensal:
         for deslocamento in range(1, 61):
             data = somar_meses(dia, deslocamento)
             if data > fim:
                 break
-            eventos.append(Evento(data, valor, categoria, 'simulacao'))
+            eventos.append(Evento(data, valor, categoria, 'Simulação', data.replace(day=1), TIPOS[tipo], data))
     return eventos

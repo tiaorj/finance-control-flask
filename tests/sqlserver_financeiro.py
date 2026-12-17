@@ -2,6 +2,7 @@
 
 Execute da raiz com python -m tests.sqlserver_financeiro.
 """
+import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -58,10 +59,16 @@ INSERT INTO dbo.FIN_Lancamentos (UsuarioId, ValorEstimado, Pago, DataVencimento,
 VALUES (1, 125.65, 0, '2027-01-01', 1, 2027);
 CREATE TABLE dbo.FIN_Rendas (
     UsuarioId INT, RendaId INT IDENTITY PRIMARY KEY, ValorPrevisto DECIMAL(18,2), ValorReal DECIMAL(18,2),
-    DataRecebimento DATE, MesReferencia INT, AnoReferencia INT, CarteiraId INT, RendaRecorrenteId INT
+    DataRecebimento DATE, MesReferencia INT, AnoReferencia INT, CarteiraId INT, RendaRecorrenteId INT,
+    Descricao NVARCHAR(140)
 );
-INSERT INTO dbo.FIN_Rendas VALUES (1, 500.50, 0, '2027-01-05', 1, 2027, NULL, NULL);
-CREATE TABLE dbo.FIN_RendasRecorrentes (UsuarioId INT, RendaRecorrenteId INT PRIMARY KEY, Ativa BIT);
+INSERT INTO dbo.FIN_Rendas VALUES (1, 500.50, 0, '2027-01-05', 1, 2027, NULL, NULL, 'Receita de teste');
+CREATE TABLE dbo.FIN_RendasRecorrentes (
+    UsuarioId INT, RendaRecorrenteId INT PRIMARY KEY, Ativa BIT, ValorPrevisto DECIMAL(18,2),
+    DataInicio DATE, DataFim DATE, DiaRecebimento INT, IntervaloMeses INT, Descricao NVARCHAR(140)
+);
+CREATE TABLE dbo.APP_Workspaces (WorkspaceId INT, Ativo BIT);
+CREATE TABLE dbo.APP_WorkspaceUsuarios (WorkspaceId INT, UsuarioId INT, Ativo BIT);
 CREATE TABLE dbo.FIN_RendaRecorrenteOcorrencias (
     OcorrenciaId INT IDENTITY PRIMARY KEY, UsuarioId INT, RendaRecorrenteId INT,
     RendaId INT NOT NULL REFERENCES dbo.FIN_Rendas(RendaId), MesReferencia INT, AnoReferencia INT
@@ -137,11 +144,24 @@ def executar():
                     assert janeiro.RendasRecebidas == Decimal('500.50')
                     assert janeiro.ContasPendentes == janeiro.RendasAReceber == 0
                     cursor.execute("""
-                        INSERT INTO dbo.FIN_RendasRecorrentes VALUES (1, 10, 1);
+                        INSERT INTO dbo.FIN_RendasRecorrentes (UsuarioId, RendaRecorrenteId, Ativa) VALUES (1, 10, 1);
                         INSERT INTO dbo.FIN_RendaRecorrenteOcorrencias
                             (UsuarioId, RendaRecorrenteId, RendaId, MesReferencia, AnoReferencia)
                         VALUES (1, 10, 1, 1, 2027);
                     """)
+                    cursor.execute("""
+                        INSERT INTO dbo.FIN_Rendas
+                            (UsuarioId, ValorPrevisto, ValorReal, DataRecebimento, MesReferencia, AnoReferencia, Descricao)
+                        VALUES (1, 17432.19, 0, '2026-11-04', 11, 2026, 'Receita histórica de teste');
+                    """)
+                    script = Path('sql/diagnosticos/diagnostico_saldo_previsto.sql').read_text(encoding='utf-8-sig')
+                    cursor.execute(script.replace('@UsuarioId INT = NULL', '@UsuarioId INT = 1', 1))
+                    auditoria = cursor.fetchone()
+                    assert auditoria.SaldoPrevistoMensal == Decimal('1864.85')
+                    assert auditoria.ProjecaoAteFimDoMes == Decimal('1864.85')
+                    assert auditoria.ModeloAnteriorMenosMensal == Decimal('17432.19')
+                    eventos = json.loads(auditoria.PendenciasEEventosVirtuais)
+                    assert any(e['EntraProjecao'] == 0 and e['EntraModeloAnterior'] == 1 for e in eventos)
                 with app.test_client() as client:
                     assert client.post('/app/financeiro/deletar-renda/1').status_code == 200
                 with database.get_db_cursor() as cursor:

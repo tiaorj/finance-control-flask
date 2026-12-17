@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "financas/_composicao.html" as composicao with context %}
 {% macro dinheiro(valor) -%}R$ {{ (valor or 0) | formato_real }}{%- endmacro %}
 {% macro botao_editar_lancamento(l, classes='btn btn-sm btn-outline-primary border-0', label='') -%}
 <button type="button"
@@ -448,7 +449,10 @@
                 <span>Menor saldo <strong class="{{ 'text-danger' if resumo_planejamento.minimo < 0 else '' }}">{{ dinheiro(resumo_planejamento.minimo) }}</strong></span>
                 <span class="ms-2">Disponível para gastar <strong>{{ dinheiro(resumo_planejamento.disponivel) }}</strong></span>
             </div>
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financas.planejamento', visao=visao_financeira) }}">Abrir planejamento</a>
+            <div class="d-flex gap-2 flex-wrap">
+                {{ composicao.abrir('composicaoResumoPlanejamento') }}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financas.planejamento', visao=visao_financeira) }}">Abrir planejamento</a>
+            </div>
         </section>
 
         {% if modo_familia %}
@@ -491,11 +495,16 @@
                     </div>
                     <div class="h3 fw-bold mt-2 mb-0">{{ dinheiro(sobra) }}</div>
                     <div class="small mt-2 opacity-75">
-                        {% if sobra < 0 %}Contas superam o caixa previsto{% else %}Caixa previsto após pendências{% endif %}
+                        {% if mes_corrente %}Saldo bancário + receitas do mês − despesas do mês
+                        {% else %}Fechamento do período pelo fluxo de caixa{% endif %}
                     </div>
+                    {{ composicao.abrir('composicaoSaldoPrevisto', 'btn btn-sm btn-outline-light mt-2') }}
                 </div>
             </div>
         </div>
+
+        {{ composicao.modal('composicaoSaldoPrevisto', 'Composição do saldo previsto', composicao_card) }}
+        {{ composicao.modal('composicaoResumoPlanejamento', 'Composição do planejamento em 30 dias', resumo_planejamento.composicao, resumo_planejamento.receitas_excluidas) }}
 
         {% if resumo_carteiras.ativas %}
         <div class="finance-card bg-white p-3 mb-4">

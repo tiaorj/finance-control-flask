@@ -20,11 +20,30 @@ Datas efetivas legadas permanecem nulas. Valores já liquidados continuam no sal
 
 - O saldo de partida é a soma das carteiras ativas do usuário. Sem carteira ativa, usa-se a última posição declarada do caixa disponível até hoje. A posição bancária e as carteiras são fontes alternativas do mesmo caixa.
 - A visão família usa as obrigações e receitas dos membros autorizados pelo workspace e a posição de caixa e a reserva do usuário consultante, como no painel existente.
-- Os horizontes são de 30, 60 e 90 dias, 6 e 12 meses ou até uma data personalizada entre hoje e cinco anos. Os vencidos cadastrados entram no primeiro dia da projeção. Regras são expandidas do mês atual em diante. Ocorrências já materializadas, quitadas ou ignoradas evitam duplicidade. Encerramentos, intervalos e limites de parcelas são respeitados.
+- Os horizontes são de 30, 60 e 90 dias, 6 e 12 meses ou até uma data personalizada entre hoje e cinco anos. Despesas vencidas cadastradas entram no primeiro dia da projeção. Receitas vencidas de competências anteriores ficam de fora da projeção original e só entram quando incluídas no cenário simulado. Regras são expandidas do mês atual em diante. Ocorrências já materializadas, quitadas ou ignoradas evitam duplicidade. Encerramentos, intervalos e limites de parcelas são respeitados.
 - O gráfico e a tabela carregam o mesmo saldo de um dia para o outro, inclusive no vermelho. O mínimo inclui o saldo disponível de hoje antes das pendências. A situação mensal usa o mínimo do mês. O saldo diário é apurado após as entradas e saídas do dia.
 - A margem de segurança subtrai a reserva do menor saldo. O disponível para gastar é essa margem limitada a zero quando o saldo já está abaixo da reserva. O comprometimento é a despesa projetada dividida pela receita projetada no horizonte. Sem entrada prevista, o percentual fica indisponível.
 - Simulações são temporárias. O ajuste de salário é uma diferença mensal ou pontual sobre a receita prevista. Redução de despesas entra como abatimento na data selecionada. A reserva é a única preferência persistida pelo planejamento.
 - O histórico anterior à implantação pode ter posições de caixa inconsistentes. As migrations mantêm os números originais. Uma conciliação pode corrigir a posição bancária ou de carteira quando houver extrato suficiente.
+
+## Conferência do saldo previsto
+
+No mês corrente, o saldo previsto dos dashboards usa o saldo bancário atual mais as receitas restantes da competência menos as despesas restantes da mesma competência. O gráfico de caixa e o planejamento acumulado usam datas dos eventos. Por isso, o fechamento projetado pode diferir do saldo previsto mensal. A seleção de meses futuros no financeiro continua usando o fluxo acumulado desde hoje.
+
+O planejamento mostra as pendências antigas e deixa a inclusão de receitas atrasadas desligada por padrão. Uma receita de competência anterior com data prevista ainda válida entra na data reprogramada. Despesas antigas vencidas entram no risco na data de corte. Uma receita antiga baixada, ou uma despesa quitada antecipadamente, já está refletida no saldo de partida e não entra novamente como pendência. Datas efetivas históricas nulas ficam sem data.
+
+Em **Ver composição**, confira valor, origem, competência, data usada e saldo acumulado de cada evento. Uma ocorrência virtual é suprimida quando já existe um lançamento para o mesmo usuário, regra e competência, ou quando a ocorrência foi ignorada. Pendências materializadas com mesmo vínculo, competência, data, valor e descrição entram uma vez no cálculo. Divergências entre registros com descrição, valor ou data diferentes ficam disponíveis para conferência, sem alterações no banco.
+
+### Diagnósticos de leitura
+
+- Em uma cópia já migrada do SQL Server, informe `@UsuarioId`, `@Mes`, `@Ano` e `@DataCorte` no arquivo `sql/diagnosticos/diagnostico_saldo_previsto.sql`. Defina `@VisaoFamilia = 1` para incluir membros autorizados. A consulta mostra fontes do saldo, registros efetivos e pendências reais e virtuais em colunas JSON, além de comparar a regra atual com o modelo anterior.
+- Em uma cópia no SQL Server LocalDB, execute o diagnóstico Python abaixo. Ele chama o mesmo motor usado pela aplicação e usa uma conexão somente leitura. Acrescente `--familia` para a visão compartilhada.
+
+```powershell
+python -m commands.diagnostico_saldo_previsto --banco financeiro_testes --usuario 1 --mes 12 --ano 2026 --data-corte 2026-12-17
+```
+
+A data de corte interpreta a posição disponível na cópia consultada. Para reproduzir um saldo de outra data, use um snapshot correspondente. As carteiras guardam o saldo atual. Os diagnósticos não reconstroem um extrato retroativo.
 
 ## SQL Server e ordem de aplicação
 

@@ -1,4 +1,3 @@
-from calendar import monthrange
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -18,7 +17,7 @@ from routes.financas import (
 )
 from services.financeiro.calculos import dinheiro
 from services.financeiro.fluxo_caixa import resumo_competencia
-from services.financeiro.projecoes import comparar_cenarios
+from services.financeiro.projecoes import comparar_cenarios, composicao_mensal
 from services.financeiro.reservas import obter_reserva
 from routes.tarefas import montar_resumo_tarefas
 from routes.veiculos import montar_resumo_veiculos
@@ -67,6 +66,7 @@ def index():
     contas_pendentes = 0.0
     proximas_contas = []
     resumo_planejamento = None
+    composicao_card = None
     perfil_percentual = 0
     perfil_itens = []
     resumo_tarefas = {'proximas': []}
@@ -114,11 +114,15 @@ def index():
                 proximas_contas = cursor.fetchall()
 
                 saldo_atual = resumo_planejamento['inicial']
-                fim_mes = hoje.date().replace(day=monthrange(hoje.year, hoje.month)[1])
-                saldo_previsto = next(dia['saldo'] for dia in resumo_planejamento['dias'] if dia['data'] == fim_mes)
+                composicao_card = composicao_mensal(
+                    cursor, usuarios_financeiro, hoje.date().replace(day=1), saldo_atual,
+                )
+                fontes = resumo_planejamento['composicao'].get('fontes', [])
+                composicao_card['fontes'] = fontes
+                saldo_previsto = composicao_card['final']
                 rendas_recebidas = dinheiro(financeiro.RendasRecebidas)
-                rendas_a_receber = dinheiro(financeiro.RendasAReceber)
-                contas_pendentes = dinheiro(financeiro.ContasPendentes)
+                rendas_a_receber = composicao_card['receitas']
+                contas_pendentes = composicao_card['despesas']
 
             if modulo_carreiras:
                 perfil_percentual, perfil_itens = _perfil_status(cursor, usuario_id)
@@ -204,6 +208,7 @@ def index():
         hoje_financeiro=hoje.date(),
         usuario_id=usuario_id,
         saldo_previsto=saldo_previsto,
+        composicao_card=composicao_card,
         rendas_recebidas=rendas_recebidas,
         rendas_a_receber=rendas_a_receber,
         contas_pendentes=contas_pendentes,

@@ -48,21 +48,28 @@ def ultimo_caixa(cursor, usuario_id, mes, ano):
     return cursor.fetchone()
 
 
-def saldo_disponivel(cursor, usuario_ids, hoje):
-    saldo = ZERO
+def fontes_saldo_disponivel(cursor, usuario_ids, hoje):
+    fontes = []
     for usuario_id in usuario_ids:
         cursor.execute("""
-            SELECT COUNT(*) AS Ativas, SUM(SaldoAtual) AS Saldo
-            FROM FIN_Carteiras
+            SELECT CarteiraId, SaldoAtual FROM FIN_Carteiras
             WHERE UsuarioId = ? AND Ativa = 1
+            ORDER BY CarteiraId
         """, (usuario_id,))
-        carteiras = cursor.fetchone()
-        if carteiras.Ativas:
-            saldo += dinheiro(carteiras.Saldo)
+        carteiras = cursor.fetchall()
+        if carteiras:
+            fontes.extend(dict(origem='FIN_Carteiras', id=c.CarteiraId, saldo=dinheiro(c.SaldoAtual),
+                               usuario_id=usuario_id) for c in carteiras)
         else:
             caixa = ultimo_caixa(cursor, usuario_id, hoje.month, hoje.year)
-            saldo += dinheiro(caixa.SaldoAtual) if caixa else ZERO
-    return saldo
+            if caixa:
+                fontes.append(dict(origem='FIN_Caixa', saldo=dinheiro(caixa.SaldoAtual), usuario_id=usuario_id,
+                                   competencia=f'{caixa.MesReferencia:02d}/{caixa.AnoReferencia}'))
+    return fontes
+
+
+def saldo_disponivel(cursor, usuario_ids, hoje):
+    return sum((fonte['saldo'] for fonte in fontes_saldo_disponivel(cursor, usuario_ids, hoje)), ZERO)
 
 
 def definir_caixa(cursor, usuario_id, mes, ano, saldo):

@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 import sqlite3
@@ -8,9 +8,10 @@ import unittest
 from unittest.mock import patch
 
 from flask import Flask
-from routes import financas
+from commands.diagnostico_saldo_previsto import diagnosticar
+from routes import dashboard, financas
 from services.financeiro.calculos import dinheiro, ler_valor
-from services.financeiro.projecoes import Evento, comparar_cenarios, fim_projecao, projetar
+from services.financeiro.projecoes import Evento, comparar_cenarios, composicao_mensal, fim_projecao, projetar
 from services.financeiro.recorrencias import somar_meses
 from services.financeiro.simulacoes import eventos_simulados
 from test_financas_edicao import CursorTeste
@@ -110,6 +111,12 @@ class FinanceiroIntegradoTest(unittest.TestCase):
                 DiaVencimento INT, IntervaloMeses INT, ParcelaInicial INT, ParcelaTotal INT);
             CREATE TABLE FIN_PreferenciasPlanejamento (UsuarioId INT PRIMARY KEY, ReservaMinima NUMERIC);
         """)
+        self.conn.executescript("""
+            ALTER TABLE FIN_Lancamentos ADD Descricao TEXT DEFAULT 'Despesa de teste';
+            ALTER TABLE FIN_Assinaturas ADD Nome TEXT DEFAULT 'Assinatura de teste';
+            ALTER TABLE FIN_LancamentosRecorrentes ADD Descricao TEXT DEFAULT 'Despesa fixa de teste';
+            ALTER TABLE FIN_RendasRecorrentes ADD Descricao TEXT DEFAULT 'Receita fixa de teste';
+        """)
         self.app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
         self.app.config.update(TESTING=True, SECRET_KEY='teste')
         self.app.register_blueprint(financas.financas_bp)
@@ -202,11 +209,14 @@ class FinanceiroIntegradoTest(unittest.TestCase):
 
     def test_recorrencias_materializadas_encerradas_e_simulacao_somente_leitura(self):
         self.conn.executescript("""
-            INSERT INTO FIN_LancamentosRecorrentes VALUES (1, 10, 100, 1, '2026-12-31', NULL, 31, 1, 1, 2);
+            INSERT INTO FIN_LancamentosRecorrentes
+                (UsuarioId, LancamentoRecorrenteId, ValorEstimado, Ativa, DataInicio, DataFim, DiaVencimento,
+                 IntervaloMeses, ParcelaInicial, ParcelaTotal) VALUES (1, 10, 100, 1, '2026-12-31', NULL, 31, 1, 1, 2);
             INSERT INTO FIN_LancamentoRecorrenteOcorrencias VALUES (1, 10, 1, 1, 2027, 0, NULL);
-            INSERT INTO FIN_RendasRecorrentes VALUES (1, 11, 200, 1, '2027-01-05', '2027-01-05', 5, 1);
+            INSERT INTO FIN_RendasRecorrentes
+                (UsuarioId, RendaRecorrenteId, ValorPrevisto, Ativa, DataInicio, DataFim, DiaRecebimento, IntervaloMeses) VALUES (1, 11, 200, 1, '2027-01-05', '2027-01-05', 5, 1);
             INSERT INTO FIN_RendaRecorrenteOcorrencias VALUES (1, 11, 1, 1, 2027, 0);
-            INSERT INTO FIN_Assinaturas VALUES (1, 20, 10, 1, '2026-12-20', 'mensal');
+            INSERT INTO FIN_Assinaturas (UsuarioId, AssinaturaId, Valor, Ativa, DataRenovacao, Ciclo) VALUES (1, 20, 10, 1, '2026-12-20', 'mensal');
             INSERT INTO FIN_AssinaturaLancamentos VALUES (1, 20, 99, 1, 2027, 1, NULL);
         """)
         alteracoes_antes = self.conn.total_changes
@@ -218,6 +228,166 @@ class FinanceiroIntegradoTest(unittest.TestCase):
         self.assertEqual(simulado['final'], original['final'] - D('100'))
         self.assertEqual(self.conn.total_changes, alteracoes_antes)
         self.assertEqual(self.saldos(), [D('1000'), D('500'), D('900')])
+
+    def test_reproduz_divergencia_e_isola_saldo_mensal_do_acumulado(self):
+        self.conn.executescript("""
+            UPDATE FIN_Carteiras SET SaldoAtual = 10920.53 WHERE CarteiraId = 1;
+            UPDATE FIN_Caixa SET SaldoAtual = 11420.53 WHERE UsuarioId = 1;
+            INSERT INTO FIN_Rendas (RendaId, UsuarioId, ValorPrevisto, ValorReal, DataRecebimento,
+                                    MesReferencia, AnoReferencia, Descricao)
+            VALUES (3, 1, 17432.19, 0, '2026-11-04', 11, 2026, 'Crédito antigo fictício');
+            INSERT INTO FIN_Lancamentos (LancamentoId, UsuarioId, ValorEstimado, ValorReal, Pago,
+                                          MesReferencia, AnoReferencia, DataVencimento, Descricao)
+            VALUES (3, 1, 1680.31, 0, 0, 12, 2026, '2026-12-26', 'Despesa do mês fictícia');
+        """)
+        antes = self.conn.total_changes
+        with self.db() as cursor:
+            dados = diagnosticar(cursor, 1, 2026, 12, HOJE)
+        self.assertEqual(dados['mensal']['inicial'], D('11420.53'))
+        self.assertEqual(dados['mensal']['receitas'], D('0'))
+        self.assertEqual(dados['mensal']['despesas'], D('1680.31'))
+        self.assertEqual(dados['mensal']['final'], D('9740.22'))
+        self.assertEqual(dados['projecao']['final'], D('9740.22'))
+        with self.db() as cursor:
+            base, simulado = comparar_cenarios(cursor, [1], HOJE, date(2026, 12, 31),
+                                                incluir_receitas_atrasadas=True)
+        self.assertEqual(base['disponivel'], D('9740.22'))
+        self.assertEqual(simulado['final'], D('27172.41'))
+        self.assertEqual(dados['saldo_com_receitas_atrasadas'], D('27172.41'))
+        self.assertEqual(dados['modelo_anterior_menos_mensal'], D('17432.19'))
+        excluida, = dados['receitas_atrasadas_excluidas']
+        self.assertEqual((excluida.registro_id, excluida.competencia, excluida.data_original, excluida.dia),
+                         (3, date(2026, 11, 1), date(2026, 11, 4), HOJE))
+        self.assertEqual([f['origem'] for f in dados['fontes_saldo']], ['FIN_Carteiras', 'FIN_Carteiras'])
+        self.assertEqual(self.conn.total_changes, antes)
+        resposta = self.post('planejamento', data={'incluir_receitas_atrasadas': '1'})
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.get_data(as_text=True)
+        self.assertIn('Crédito antigo fictício', html)
+        self.assertIn('composicaoSimulacao', html)
+        self.assertIn('Disponível para gastar', html)
+        self.assertIn('data-bs-target="#composicaoPlanejamento"', html)
+
+        self.conn.executescript("""
+            ALTER TABLE FIN_Lancamentos ADD CategoriaId INT DEFAULT 1;
+            ALTER TABLE FIN_Carteiras ADD Nome TEXT DEFAULT 'Carteira teste';
+            ALTER TABLE FIN_Carteiras ADD Tipo TEXT DEFAULT 'banco';
+            ALTER TABLE FIN_Carteiras ADD CorHex TEXT DEFAULT '#123456';
+            CREATE TABLE FIN_Categorias (CategoriaId INT, UsuarioId INT, Nome TEXT, CorHex TEXT);
+            INSERT INTO FIN_Categorias VALUES (1, 1, 'Teste', '#123456');
+        """)
+        def capturar_painel(_template, **contexto):
+            self.assertEqual(contexto['saldo_bancario'], D('11420.53'))
+            if contexto['mes_corrente']:
+                self.assertEqual(contexto['saldo_em_caixa'], D('11420.53'))
+                self.assertEqual(contexto['rendas_a_receber'], D('0'))
+                self.assertEqual(contexto['pendentes'], D('1680.31'))
+                self.assertEqual(contexto['sobra'], D('9740.22'))
+            else:
+                self.assertEqual(contexto['sobra'], D('9840.22'))
+            self.assertEqual(contexto['composicao_card']['final'], contexto['sobra'])
+            return 'ok'
+
+        with patch.multiple(
+            financas, render_template=capturar_painel,
+            sincronizar_assinaturas_periodo=lambda *_: None,
+            sincronizar_rendas_recorrentes_periodo=lambda *_: None,
+            sincronizar_lancamentos_recorrentes_periodo=lambda *_: None,
+            montar_resumo_assinaturas=lambda *args, **kwargs: {},
+            montar_resumo_metas=lambda *args, **kwargs: {},
+        ):
+            self.assertEqual(self.client.get('/app/financeiro?ano=2026&mes=12').status_code, 200)
+            self.assertEqual(self.client.get('/app/financeiro?ano=2027&mes=1').status_code, 200)
+
+        def capturar_portal(_template, **contexto):
+            self.assertEqual(contexto['saldo_atual'], D('11420.53'))
+            self.assertEqual(contexto['rendas_a_receber'], D('0'))
+            self.assertEqual(contexto['contas_pendentes'], D('1680.31'))
+            self.assertEqual(contexto['saldo_previsto'], D('9740.22'))
+            self.assertEqual(contexto['composicao_card']['final'], contexto['saldo_previsto'])
+            return 'ok'
+
+        with self.app.test_request_context('/admin/dashboard'), patch.multiple(
+            dashboard, render_template=capturar_portal, get_db_cursor=self.db,
+            current_user=SimpleNamespace(get_id=lambda: '1'),
+            usuario_tem_modulo=lambda modulo: modulo == 'finance',
+            sincronizar_assinaturas_periodo=lambda *_: None,
+            sincronizar_rendas_recorrentes_periodo=lambda *_: None,
+            sincronizar_lancamentos_recorrentes_periodo=lambda *_: None,
+        ), patch.object(dashboard, 'datetime') as relogio:
+            relogio.now.return_value = datetime.combine(HOJE, datetime.min.time())
+            self.assertEqual(dashboard.index.__wrapped__(), 'ok')
+
+    def test_atrasos_legado_e_familia_com_recorrencias_e_assinatura(self):
+        self.conn.executescript("""
+            INSERT INTO FIN_Rendas (RendaId, UsuarioId, ValorPrevisto, ValorReal, DataRecebimento,
+                                    MesReferencia, AnoReferencia, Descricao)
+            VALUES (3, 1, 999, 50, NULL, 11, 2026, 'Receita legada já baixada'),
+                   (4, 2, 150, 0, '2026-12-20', 12, 2026, 'Receita familiar futura'),
+                   (5, 2, 600, 0, '2026-11-20', 11, 2026, 'Receita familiar antiga'),
+                   (6, 1, 40, 0, '2027-01-02', 11, 2026, 'Receita reprogramada');
+            INSERT INTO FIN_Lancamentos (LancamentoId, UsuarioId, ValorEstimado, ValorReal, Pago,
+                                          MesReferencia, AnoReferencia, DataVencimento)
+            VALUES (3, 1, 30, 0, 0, 11, 2026, '2026-11-20'),
+                   (4, 1, 70, 70, 1, 11, 2026, NULL),
+                   (5, 1, 10, 0, 0, 12, 2026, '2026-12-20');
+            INSERT INTO FIN_Assinaturas (UsuarioId, AssinaturaId, Valor, Ativa, DataRenovacao, Ciclo)
+            VALUES (1, 20, 10, 1, '2026-12-20', 'mensal');
+            INSERT INTO FIN_AssinaturaLancamentos VALUES (1, 20, 5, 12, 2026, 0, NULL);
+        """)
+        with self.db() as cursor:
+            individual, _ = comparar_cenarios(cursor, [1], HOJE, FIM)
+            familiar, _ = comparar_cenarios(cursor, [1, 2], HOJE, FIM, usuarios_saldo=[1])
+            mensal = composicao_mensal(cursor, [1, 2], HOJE.replace(day=1), familiar['inicial'])
+            with patch('commands.diagnostico_saldo_previsto.usuarios_visiveis_financeiro', return_value=[1, 2]):
+                dados = diagnosticar(cursor, 1, 2026, 12, HOJE, familia=True)
+        self.assertEqual(individual['inicial'], familiar['inicial'])
+        self.assertEqual(familiar['despesas_anteriores'], D('30'))
+        self.assertEqual(familiar['meses'][0]['despesas'], D('40'))
+        self.assertEqual(familiar['meses'][0]['receitas'], D('150'))
+        self.assertEqual(familiar['meses'][1]['receitas'], D('240'))
+        self.assertEqual(familiar['meses'][1]['despesas'], D('190'))
+        self.assertEqual([e.registro_id for e in familiar['receitas_excluidas']], [5])
+        self.assertEqual(mensal['final'], D('1640'))
+        self.assertEqual([r['registro'] for r in dados['historico_sem_data']], [3, 4])
+        assinaturas = [l['evento'] for l in familiar['composicao']['eventos']
+                       if l['evento'].fonte_regra == 'FIN_Assinaturas']
+        self.assertEqual([(e.competencia.month, e.registro_id) for e in assinaturas], [(12, 5), (1, None), (2, None)])
+
+    def test_regras_materializadas_repetidas_aparecem_uma_vez_na_projecao(self):
+        self.conn.executescript("""
+            INSERT INTO FIN_LancamentosRecorrentes
+                (UsuarioId, LancamentoRecorrenteId, ValorEstimado, Ativa, DataInicio, DiaVencimento, IntervaloMeses)
+            VALUES (1, 13, 55, 1, '2026-11-25', 25, 1);
+            INSERT INTO FIN_Lancamentos (LancamentoId, UsuarioId, ValorEstimado, ValorReal, Pago,
+                                          MesReferencia, AnoReferencia, DataVencimento, LancamentoRecorrenteId)
+            VALUES (3, 1, 55, 0, 0, 11, 2026, '2026-11-25', 13),
+                   (4, 1, 55, 0, 0, 11, 2026, '2026-11-25', 13),
+                   (5, 1, 55, 0, 0, 12, 2026, '2026-12-25', 13),
+                   (6, 1, 55, 0, 0, 12, 2026, '2026-12-25', NULL),
+                   (7, 1, 55, 0, 0, 12, 2026, '2026-12-25', NULL),
+                   (8, 1, 55, 0, 0, 11, 2026, '2026-11-25', 13);
+            UPDATE FIN_Lancamentos SET Descricao = 'Ajuste legítimo da regra' WHERE LancamentoId = 8;
+            INSERT INTO FIN_RendasRecorrentes
+                (UsuarioId, RendaRecorrenteId, ValorPrevisto, Ativa, DataInicio, DiaRecebimento, IntervaloMeses)
+            VALUES (1, 11, 200, 1, '2026-12-30', 30, 1);
+            INSERT INTO FIN_Rendas (RendaId, UsuarioId, ValorPrevisto, ValorReal, DataRecebimento,
+                                    MesReferencia, AnoReferencia, RendaRecorrenteId)
+            VALUES (3, 1, 200, 0, '2026-12-30', 12, 2026, 11),
+                   (4, 1, 200, 0, '2026-12-30', 12, 2026, 11);
+        """)
+        with self.db() as cursor:
+            dados = diagnosticar(cursor, 1, 2026, 12, HOJE)
+        self.assertEqual(dados['projecao']['receitas'], D('200'))
+        self.assertEqual(dados['projecao']['despesas'], D('275'))
+        self.assertEqual(dados['mensal']['receitas'], D('200'))
+        self.assertEqual(dados['mensal']['despesas'], D('165'))
+        self.assertEqual(dados['despesas_anteriores_no_risco'], D('110'))
+        self.assertEqual({(e.origem, e.registro_id) for e in dados['duplicados_excluidos']},
+                         {('FIN_Lancamentos', 4), ('FIN_Rendas', 4)})
+        self.assertEqual(len(dados['ocorrencias_para_revisar']), 2)
+        despesas = {l['evento'].registro_id for l in dados['projecao']['eventos'] if l['evento'].tipo == 'despesa'}
+        self.assertEqual(despesas, {3, 5, 6, 7, 8})
 
     def test_pagina_planejamento_reserva_e_visao_familiar_limitada(self):
         resposta = self.post('planejamento', data={'acao': 'salvar_reserva', 'reserva': '500,00'})

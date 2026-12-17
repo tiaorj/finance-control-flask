@@ -1,11 +1,11 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
 from helpers.sql import placeholders_sql
 from services.financeiro.calculos import ZERO, dinheiro, restante_renda
-from services.financeiro.fluxo_caixa import bloquear_usuario, saldo_disponivel
+from services.financeiro.fluxo_caixa import bloquear_usuario, fontes_saldo_disponivel
 from services.financeiro.recorrencias import (
     data_recebimento_recorrente, data_vencimento_assinatura, data_vencimento_recorrente,
     normalizar_data, somar_meses,
@@ -18,6 +18,18 @@ class Evento:
     valor: Decimal
     tipo: str  # receita ou despesa; valor positivo para entrada, negativo para saída
     origem: str
+    competencia: date | None = None
+    descricao: str = ''
+    data_original: date | None = None
+    usuario_id: int | None = None
+    registro_id: int | None = None
+    regra_id: int | None = None
+    fonte_regra: str | None = None
+    efetivo: bool = False
+
+    @property
+    def anterior(self):
+        return self.competencia is not None and self.competencia < self.dia.replace(day=1)
 
 
 PRAZOS = {'30': '30 dias', '60': '60 dias', '90': '90 dias', '6m': '6 meses',
@@ -34,10 +46,6 @@ def fim_projecao(hoje, prazo, data_final=None):
     raise ValueError('Informe uma data final entre hoje e cinco anos a partir de hoje.')
 
 
-def _data_prevista(data, mes, ano):
-    return normalizar_data(data) or date(ano, mes, 1)
-
-
 def _itens(cursor, ids, tabela, colunas, condicao='', outros=()):
     cursor.execute(f"""
         SELECT {colunas} FROM {tabela}
@@ -46,55 +54,102 @@ def _itens(cursor, ids, tabela, colunas, condicao='', outros=()):
     return cursor.fetchall()
 
 
-def carregar_eventos(cursor, ids, inicio, fim):
-    """Lê pendências existentes e expande regras sem materializar lançamentos."""
+def pendencias_materializadas(cursor, ids, fim=None, competencia=None):
+    """Lê somente o valor ainda aberto. Datas efetivas não são inferidas."""
+    periodo = ' AND MesReferencia = ? AND AnoReferencia = ?' if competencia else ''
+    params_periodo = (competencia.month, competencia.year) if competencia else ()
     eventos = []
-
-    def adicionar(dia, valor, tipo, origem):
-        if valor and dia <= fim:
-            eventos.append(Evento(max(dia, inicio), valor, tipo, origem))
-
-    for renda in _itens(
-        cursor, ids, 'FIN_Rendas',
-        'ValorPrevisto, ValorReal, DataRecebimento, DataRecebimentoEfetivo, MesReferencia, AnoReferencia',
-        'AND (ISNULL(ValorReal, 0) <= 0 OR (DataRecebimentoEfetivo IS NOT NULL AND ValorReal < ValorPrevisto))'
-        ' AND (DataRecebimento <= ? OR DataRecebimento IS NULL)', (fim,),
+    for tabela, item, regra, campo, tipo, restante, filtro in (
+        ('FIN_Rendas', 'RendaId', 'RendaRecorrenteId', 'DataRecebimento', 'receita', 'ValorPrevisto',
+         '(ISNULL(ValorReal, 0) <= 0 OR (DataRecebimentoEfetivo IS NOT NULL AND ValorReal < ValorPrevisto))'),
+        ('FIN_Lancamentos', 'LancamentoId', 'LancamentoRecorrenteId', 'DataVencimento', 'despesa', 'ValorEstimado',
+         'Pago = 0'),
     ):
-        adicionar(_data_prevista(renda.DataRecebimento, renda.MesReferencia, renda.AnoReferencia),
-                  restante_renda(renda.ValorPrevisto, renda.ValorReal, renda.DataRecebimentoEfetivo),
-                  'receita', 'materializado')
+        efetiva = 'DataRecebimentoEfetivo' if tipo == 'receita' else 'DataPagamento'
+        condicao_data = f' AND ({campo} <= ? OR {campo} IS NULL)' if fim else ''
+        for row in _itens(
+            cursor, ids, tabela,
+            f'UsuarioId, {item} AS RegistroId, {regra} AS RegraId, Descricao, '
+            f'{restante} AS Estimativa, ValorReal, {campo} AS Prevista, {efetiva} AS Efetiva, '
+            'MesReferencia, AnoReferencia',
+            f'AND {filtro}{periodo}{condicao_data}', params_periodo + ((fim,) if fim else ()),
+        ):
+            mes = date(row.AnoReferencia, row.MesReferencia, 1)
+            original = normalizar_data(row.Prevista)
+            dia = original or mes
+            if fim and dia > fim:
+                continue
+            if tipo == 'receita':
+                valor = restante_renda(row.Estimativa, row.ValorReal, row.Efetiva)
+            else:
+                aplicado = dinheiro(row.ValorReal) if row.Efetiva else ZERO
+                valor = -max(dinheiro(row.Estimativa) - aplicado, ZERO)
+            if valor:
+                eventos.append(Evento(dia, valor, tipo, tabela, mes, row.Descricao or '',
+                                      original, row.UsuarioId, row.RegistroId, row.RegraId))
+    return eventos
 
-    for gasto in _itens(
-        cursor, ids, 'FIN_Lancamentos',
-        'ValorEstimado, ValorReal, DataVencimento, DataPagamento, MesReferencia, AnoReferencia',
-        'AND Pago = 0 AND (DataVencimento <= ? OR DataVencimento IS NULL)', (fim,),
+
+def eventos_efetivos(cursor, ids, inicio, fim):
+    eventos = []
+    for tabela, item, campo, tipo, sinal in (
+        ('FIN_Rendas', 'RendaId', 'DataRecebimentoEfetivo', 'receita', 1),
+        ('FIN_Lancamentos', 'LancamentoId', 'DataPagamento', 'despesa', -1),
     ):
-        pago = dinheiro(gasto.ValorReal) if gasto.DataPagamento else ZERO
-        adicionar(_data_prevista(gasto.DataVencimento, gasto.MesReferencia, gasto.AnoReferencia),
-                  -max(dinheiro(gasto.ValorEstimado) - pago, ZERO), 'despesa', 'materializado')
+        for row in _itens(cursor, ids, tabela,
+                          f'UsuarioId, {item} AS RegistroId, Descricao, {campo} AS Dia, '
+                          'ValorReal, MesReferencia, AnoReferencia',
+                          f'AND {campo} BETWEEN ? AND ? AND ISNULL(ValorReal, 0) <> 0', (inicio, fim)):
+            dia = normalizar_data(row.Dia)
+            mes = date(row.AnoReferencia, row.MesReferencia, 1)
+            eventos.append(Evento(dia, sinal * dinheiro(row.ValorReal), tipo, tabela,
+                                  mes, row.Descricao or '', dia, row.UsuarioId, row.RegistroId, efetivo=True))
+    return eventos
 
-    fontes = (
-        ('FIN_RendasRecorrentes', 'FIN_RendaRecorrenteOcorrencias', 'RendaRecorrenteId',
-         'RendaId', 'FIN_Rendas', 'receita', 'ValorPrevisto', data_recebimento_recorrente),
-        ('FIN_LancamentosRecorrentes', 'FIN_LancamentoRecorrenteOcorrencias', 'LancamentoRecorrenteId',
-         'LancamentoId', 'FIN_Lancamentos', 'despesa', 'ValorEstimado', data_vencimento_recorrente),
-        ('FIN_Assinaturas', 'FIN_AssinaturaLancamentos', 'AssinaturaId',
-         'LancamentoId', 'FIN_Lancamentos', 'despesa', 'Valor',
-         lambda regra, mes, ano: data_vencimento_assinatura(regra.DataRenovacao, regra.Ciclo, mes, ano)),
-    )
-    for tabela, vinculos, chave, item, materializados, tipo, campo, calcular_data in fontes:
+
+FONTES_REGRAS = (
+    ('FIN_RendasRecorrentes', 'FIN_RendaRecorrenteOcorrencias', 'RendaRecorrenteId',
+     'RendaId', 'FIN_Rendas', 'receita', 'ValorPrevisto', data_recebimento_recorrente),
+    ('FIN_LancamentosRecorrentes', 'FIN_LancamentoRecorrenteOcorrencias', 'LancamentoRecorrenteId',
+     'LancamentoId', 'FIN_Lancamentos', 'despesa', 'ValorEstimado', data_vencimento_recorrente),
+    ('FIN_Assinaturas', 'FIN_AssinaturaLancamentos', 'AssinaturaId',
+     'LancamentoId', 'FIN_Lancamentos', 'despesa', 'Valor',
+     lambda regra, mes, ano: data_vencimento_assinatura(regra.DataRenovacao, regra.Ciclo, mes, ano)),
+)
+
+
+def _vinculos_regra(cursor, ids, vinculos, chave, item, materializados):
+    cursor.execute(f"""
+        SELECT V.UsuarioId, V.{chave} AS RegraId, V.MesReferencia, V.AnoReferencia, M.{item} AS RegistroId
+        FROM {vinculos} V
+        LEFT JOIN {materializados} M ON M.{item} = V.{item} AND M.UsuarioId = V.UsuarioId
+        WHERE V.UsuarioId IN ({placeholders_sql(ids)})
+          AND (V.Ignorado = 1 OR M.{item} IS NOT NULL)
+        ORDER BY V.{chave}, V.MesReferencia, V.AnoReferencia
+    """, tuple(ids))
+    return cursor.fetchall()
+
+
+def carregar_eventos(cursor, ids, inicio, fim, *, receitas_excluidas=None, duplicados=None):
+    """Lê pendências e expande regras sem materializar registros."""
+    eventos = []
+    corte = inicio.replace(day=1)
+    vinculados = {}
+    for evento in pendencias_materializadas(cursor, ids, fim=fim):
+        programado = replace(evento, dia=max(evento.dia, inicio))
+        if evento.tipo == 'receita' and evento.competencia < corte and evento.dia < inicio:
+            if receitas_excluidas is not None:
+                receitas_excluidas.append(programado)
+        else:
+            eventos.append(programado)
+
+    for tabela, vinculos, chave, item, materializados, tipo, campo, calcular_data in FONTES_REGRAS:
         regras = _itens(cursor, ids, tabela, '*', 'AND Ativa = 1')
+        vinculos_regra = _vinculos_regra(cursor, ids, vinculos, chave, item, materializados)
+        existentes = {(r.UsuarioId, r.RegraId, r.MesReferencia, r.AnoReferencia) for r in vinculos_regra}
+        _mapear_vinculos(vinculados, vinculos_regra, materializados, tabela)
         if not regras:
             continue
-        cursor.execute(f"""
-            SELECT V.UsuarioId, V.{chave} AS RegraId, V.MesReferencia, V.AnoReferencia
-            FROM {vinculos} V
-            LEFT JOIN {materializados} M ON M.{item} = V.{item} AND M.UsuarioId = V.UsuarioId
-            WHERE V.UsuarioId IN ({placeholders_sql(ids)})
-              AND V.AnoReferencia BETWEEN ? AND ?
-              AND (V.Ignorado = 1 OR M.{item} IS NOT NULL)
-        """, tuple(ids) + (inicio.year, fim.year))
-        existentes = {(r.UsuarioId, r.RegraId, r.MesReferencia, r.AnoReferencia) for r in cursor.fetchall()}
         if chave != 'AssinaturaId':
             for row in _itens(
                 cursor, ids, materializados, f'UsuarioId, {chave} AS RegraId, MesReferencia, AnoReferencia',
@@ -108,13 +163,86 @@ def carregar_eventos(cursor, ids, inicio, fim):
                 if (regra.UsuarioId, getattr(regra, chave), mes.month, mes.year) in existentes:
                     continue
                 dia = calcular_data(regra, mes.month, mes.year)
-                if dia:
+                if dia and dia <= fim:
                     valor = dinheiro(getattr(regra, campo))
-                    adicionar(dia, valor if tipo == 'receita' else -valor, tipo, tabela)
+                    if valor:
+                        descricao = getattr(regra, 'Nome' if chave == 'AssinaturaId' else 'Descricao')
+                        eventos.append(Evento(max(dia, inicio), valor if tipo == 'receita' else -valor,
+                                              tipo, tabela, mes, descricao, dia, regra.UsuarioId,
+                                              regra_id=getattr(regra, chave), fonte_regra=tabela))
             if (mes.year, mes.month) == (fim.year, fim.month):
                 break
             mes = somar_meses(mes, 1)
-    return eventos
+    _identificar_origens(eventos, vinculados)
+    if receitas_excluidas is not None:
+        _identificar_origens(receitas_excluidas, vinculados)
+        receitas_excluidas[:] = _sem_duplicados_exatos(receitas_excluidas, duplicados)
+    return _sem_duplicados_exatos(eventos, duplicados)
+
+
+def _mapear_vinculos(mapa, linhas, materializados, tabela):
+    for linha in linhas:
+        if linha.RegistroId is not None:
+            mapa.setdefault((materializados, linha.UsuarioId, linha.RegistroId), (tabela, linha.RegraId))
+
+
+def _identificar_origens(eventos, mapa):
+    for indice, evento in enumerate(eventos):
+        if evento.registro_id is None:
+            continue
+        regra = mapa.get((evento.origem, evento.usuario_id, evento.registro_id))
+        if regra:
+            eventos[indice] = replace(evento, fonte_regra=regra[0], regra_id=regra[1])
+        elif evento.regra_id is not None:
+            fonte = 'FIN_RendasRecorrentes' if evento.tipo == 'receita' else 'FIN_LancamentosRecorrentes'
+            eventos[indice] = replace(evento, fonte_regra=fonte)
+
+
+def _sem_duplicados_exatos(eventos, duplicados=None):
+    vistos = set()
+    distintos = []
+    for evento in sorted(eventos, key=lambda e: e.registro_id or 0):
+        # Uma ocorrência repetida deve coincidir também em data, valor e descrição.
+        if evento.registro_id is not None and evento.regra_id is not None:
+            chave = (evento.usuario_id, evento.fonte_regra, evento.regra_id, evento.competencia,
+                     evento.data_original, evento.valor, evento.descricao)
+            if chave in vistos:
+                if duplicados is not None:
+                    duplicados.append(evento)
+                continue
+            vistos.add(chave)
+        distintos.append(evento)
+    return distintos
+
+
+def composicao(saldo_inicial, eventos):
+    saldo = dinheiro(saldo_inicial)
+    receitas, despesas = ZERO, ZERO
+    linhas = []
+    for evento in sorted(eventos, key=lambda e: (e.dia, e.tipo != 'receita', e.origem,
+                                                  e.usuario_id or 0, e.registro_id or e.regra_id or 0)):
+        saldo += evento.valor
+        if evento.tipo == 'receita':
+            receitas += evento.valor
+        else:
+            despesas -= evento.valor
+        linhas.append(dict(evento=evento, saldo=saldo))
+    return dict(inicial=dinheiro(saldo_inicial), eventos=linhas, receitas=receitas, despesas=despesas, final=saldo)
+
+
+def composicao_mensal(cursor, ids, competencia, saldo_inicial):
+    eventos = pendencias_materializadas(cursor, ids, competencia=competencia)
+    origens = {evento.origem for evento in eventos}
+    mapa = {}
+    for tabela, vinculos, chave, item, materializados, *_ in FONTES_REGRAS:
+        if materializados in origens:
+            linhas = _vinculos_regra(cursor, ids, vinculos, chave, item, materializados)
+            _mapear_vinculos(mapa, linhas, materializados, tabela)
+    _identificar_origens(eventos, mapa)
+    duplicados = []
+    dados = composicao(saldo_inicial, _sem_duplicados_exatos(eventos, duplicados))
+    dados['duplicados'] = duplicados
+    return dados
 
 
 def situacao(saldo, reserva):
@@ -129,9 +257,9 @@ def projetar(saldo_inicial, eventos, inicio, fim, reserva=ZERO):
     saldo = dinheiro(saldo_inicial)
     reserva = dinheiro(reserva)
     agrupados = defaultdict(lambda: {'receita': ZERO, 'despesa': ZERO})
+    eventos = [evento for evento in eventos if inicio <= evento.dia <= fim]
     for evento in eventos:
-        if inicio <= evento.dia <= fim:
-            agrupados[evento.dia][evento.tipo] += evento.valor
+        agrupados[evento.dia][evento.tipo] += evento.valor
     minimo, data_minimo = saldo, inicio
     abaixo = inicio if saldo < reserva else None
     negativo = inicio if saldo < ZERO else None
@@ -164,16 +292,31 @@ def projetar(saldo_inicial, eventos, inicio, fim, reserva=ZERO):
         inicial=dinheiro(saldo_inicial), final=saldo, reserva=reserva, minimo=minimo, data_minimo=data_minimo,
         margem=minimo-reserva, disponivel=max(minimo-reserva, ZERO), primeiro_abaixo=abaixo,
         primeiro_negativo=negativo, comprometimento=dinheiro(max(despesas, ZERO)*100/receitas) if receitas > ZERO else None,
-        dias=dias, meses=meses,
+        dias=dias, meses=meses, composicao=composicao(saldo_inicial, eventos),
     )
 
 
-def comparar_cenarios(cursor, ids, inicio, fim, reserva=ZERO, simulacoes=(), usuarios_saldo=None):
-    # Mantém o saldo e as pendências na mesma versão enquanto baixas acontecem.
-    for usuario_id in sorted(set(ids) | set(usuarios_saldo or [])):
-        bloquear_usuario(cursor, usuario_id)
-    saldo = saldo_disponivel(cursor, usuarios_saldo or ids, inicio)
-    eventos = carregar_eventos(cursor, ids, inicio, fim)
+def comparar_cenarios(cursor, ids, inicio, fim, reserva=ZERO, simulacoes=(), usuarios_saldo=None,
+                       incluir_receitas_atrasadas=False, bloquear=True):
+    usuarios_saldo = usuarios_saldo or ids
+    if bloquear:
+        for usuario_id in sorted(set(ids) | set(usuarios_saldo)):
+            bloquear_usuario(cursor, usuario_id)
+    fontes = fontes_saldo_disponivel(cursor, usuarios_saldo, inicio)
+    saldo = sum((fonte['saldo'] for fonte in fontes), ZERO)
+    excluidas, duplicados = [], []
+    eventos = carregar_eventos(cursor, ids, inicio, fim, receitas_excluidas=excluidas, duplicados=duplicados)
     base = projetar(saldo, eventos, inicio, fim, reserva)
-    simulado = projetar(saldo, eventos + list(simulacoes), inicio, fim, reserva) if simulacoes else None
+    base['composicao'].update(fontes=fontes, duplicados=duplicados)
+    base['receitas_excluidas'] = excluidas
+    base['duplicados_excluidos'] = duplicados
+    base['despesas_anteriores'] = -sum(
+        (e.valor for e in eventos if e.tipo == 'despesa' and e.competencia < inicio.replace(day=1)
+         and (e.data_original or e.competencia) < inicio), ZERO,
+    )
+    simulado = None
+    if simulacoes or incluir_receitas_atrasadas:
+        ajustes = list(simulacoes) + (excluidas if incluir_receitas_atrasadas else [])
+        simulado = projetar(saldo, eventos + ajustes, inicio, fim, reserva)
+        simulado['composicao']['fontes'] = fontes
     return base, simulado

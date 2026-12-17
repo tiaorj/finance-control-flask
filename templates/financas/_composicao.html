@@ -1,0 +1,103 @@
+{% import 'financas/_controles.html' as ui with context %}
+
+{% macro abrir(id, classe='btn btn-sm btn-outline-primary') %}
+<button type="button" class="{{ classe }}" data-bs-toggle="modal" data-bs-target="#{{ id }}">
+    <i class="bi bi-list-ul me-1" aria-hidden="true"></i>Ver composição
+</button>
+{% endmacro %}
+
+{% macro modal(id, titulo, dados, excluidas=[]) %}
+<div class="modal fade" id="{{ id }}" tabindex="-1" aria-labelledby="{{ id }}Titulo" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="{{ id }}Titulo" class="modal-title h5">{{ titulo }}</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <dl class="d-flex flex-wrap gap-4">
+                    <div><dt>Saldo inicial</dt><dd>{{ ui.dinheiro(dados.inicial) }}</dd></div>
+                    <div><dt>Receitas</dt><dd>{{ ui.dinheiro(dados.receitas) }}</dd></div>
+                    <div><dt>Despesas</dt><dd>{{ ui.dinheiro(dados.despesas) }}</dd></div>
+                    <div><dt>Resultado final</dt><dd class="fw-bold">{{ ui.dinheiro(dados.final) }}</dd></div>
+                </dl>
+                {% if dados.fontes %}
+                    <details class="mb-3">
+                        <summary>Origem do saldo inicial</summary>
+                        <ul class="mb-0">
+                            {% for fonte in dados.fontes %}
+                                <li>
+                                    {% if fonte.origem == 'FIN_Carteiras' %}Carteira #{{ fonte.id }}
+                                    {% else %}Saldo bancário de {{ fonte.competencia }}{% endif %}
+                                    <span class="fw-semibold">{{ ui.dinheiro(fonte.saldo) }}</span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </details>
+                {% endif %}
+                {% if dados.eventos %}
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-2">
+                            <thead><tr><th scope="col">Data usada</th><th scope="col">Competência</th>
+                                <th scope="col">Descrição</th><th scope="col">Origem</th>
+                                <th scope="col" class="text-end">Valor</th><th scope="col" class="text-end">Saldo acumulado</th></tr></thead>
+                            <tbody>
+                                {% for linha in dados.eventos %}
+                                    {% set e = linha.evento %}
+                                    <tr>
+                                        <td class="text-nowrap">{{ ui.data(e.dia) }}
+                                            {% if e.data_original and e.data_original != e.dia %}
+                                                <small class="d-block text-muted">Prevista em {{ ui.data(e.data_original) }}</small>
+                                            {% elif e.registro_id and not e.data_original %}
+                                                <small class="d-block text-muted">Sem data prevista</small>
+                                            {% endif %}
+                                        </td>
+                                        <td>{{ e.competencia.strftime('%m/%Y') if e.competencia else '—' }}</td>
+                                        <td>{{ e.descricao or ('Receita' if e.tipo == 'receita' else 'Despesa') }}
+                                            {% if e.efetivo %}<span class="badge text-bg-light">Efetivo</span>{% endif %}
+                                            {% if e.anterior %}<span class="badge text-bg-secondary">Competência anterior</span>{% endif %}
+                                        </td>
+                                        <td>{{ e.origem }}{% if e.registro_id %} #{{ e.registro_id }}{% endif %}
+                                            {% if e.fonte_regra %}
+                                                <small class="d-block text-muted">{% if not e.registro_id %}Virtual · {% endif %}{{ e.fonte_regra }} #{{ e.regra_id }}</small>
+                                            {% endif %}
+                                            {% if e.usuario_id %}<small class="d-block text-muted">Usuário #{{ e.usuario_id }}</small>{% endif %}
+                                        </td>
+                                        <td class="text-end text-nowrap">{{ ui.dinheiro(e.valor) }}</td>
+                                        <td class="text-end text-nowrap">{{ ui.dinheiro(linha.saldo) }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <p class="text-muted">Sem movimentações consideradas neste cálculo.</p>
+                {% endif %}
+                {% if excluidas %}
+                    <details class="mt-3">
+                        <summary>Receitas antigas excluídas da projeção original</summary>
+                        <ul class="mb-0">
+                            {% for e in excluidas %}
+                                <li>{{ e.competencia.strftime('%m/%Y') }} · {{ e.descricao or 'Receita' }} ·
+                                    {{ e.origem }} #{{ e.registro_id }} · Usuário #{{ e.usuario_id }} ·
+                                    {{ ui.dinheiro(e.valor) }}</li>
+                            {% endfor %}
+                        </ul>
+                    </details>
+                {% endif %}
+                {% if dados.duplicados %}
+                    <details class="mt-3">
+                        <summary>Ocorrências idênticas consolidadas no cálculo</summary>
+                        <ul class="mb-0">
+                            {% for e in dados.duplicados %}
+                                <li>{{ e.competencia.strftime('%m/%Y') }} · {{ e.descricao }} ·
+                                    {{ e.origem }} #{{ e.registro_id }} · {{ ui.dinheiro(e.valor) }}</li>
+                            {% endfor %}
+                        </ul>
+                    </details>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endmacro %}

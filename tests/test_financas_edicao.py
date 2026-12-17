@@ -27,7 +27,7 @@ class CursorTeste:
 
     def execute(self, sql, params=()):
         sql = re.sub(r'WITH \(UPDLOCK, HOLDLOCK\)', '', sql)
-        sql = sql.replace('TOP 1 ', '').replace('ISNULL(', 'IFNULL(')
+        sql = re.sub(r'\bTOP \d+ ', '', sql).replace('ISNULL(', 'IFNULL(')
         sql = sql.replace('SYSUTCDATETIME()', "datetime('now')").replace('GETDATE()', "datetime('now')")
         self.cursor.execute(sql, tuple(str(value) if isinstance(value, (date, Decimal)) else value for value in params))
         return self

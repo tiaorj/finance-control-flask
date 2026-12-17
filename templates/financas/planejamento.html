@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import 'financas/_controles.html' as ui with context %}
+{% import 'financas/_composicao.html' as composicao with context %}
 {% block content %}
 <main class="container py-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -16,7 +17,7 @@
         <div class="col-auto"><button class="btn btn-primary">Atualizar</button></div>
     </form>
     <div class="row g-3 mb-4">
-        {% for rotulo, chave in [('Saldo disponível hoje','inicial'), ('Saldo ao final','final'), ('Reserva mínima','reserva'),
+        {% for rotulo, chave in [('Saldo real disponível','inicial'), ('Projeção acumulada ao final','final'), ('Reserva mínima','reserva'),
                                 ('Disponível para gastar','disponivel'), ('Menor saldo previsto','minimo'), ('Comprometimento da renda','comprometimento')] %}
             <div class="col-6 col-lg-4">
                 <article class="card h-100 shadow-sm"><div class="card-body">
@@ -28,10 +29,31 @@
                             {{ ui.dinheiro(original[chave]) }}
                         {% endif %}
                     </strong>
+                    {% if chave in ['inicial', 'final', 'disponivel', 'minimo'] %}
+                        <div class="mt-2">{{ composicao.abrir('composicaoPlanejamento') }}</div>
+                    {% endif %}
                     {% if chave == 'minimo' %}<p class="small mb-0">{{ ui.data(original.data_minimo) }}</p>{% endif %}
                 </div></article>
             </div>
         {% endfor %}
+    </div>
+    <div class="row g-3 mb-4">
+        <section class="col-md-6">
+            <div class="card h-100 shadow-sm"><div class="card-body">
+                <h2 class="h6 text-muted">Saldo previsto do mês atual</h2>
+                <strong class="fs-5">{{ ui.dinheiro(mensal.final) }}</strong>
+                <div class="mt-2">{{ composicao.abrir('composicaoMensal') }}</div>
+            </div></div>
+        </section>
+        <section class="col-md-6">
+            <div class="card h-100 shadow-sm"><div class="card-body">
+                <h2 class="h6 text-muted">Pendências de competências anteriores</h2>
+                <div>Despesas vencidas incluídas no risco <strong>{{ ui.dinheiro(original.despesas_anteriores) }}</strong></div>
+                <div>Receitas atrasadas excluídas da projeção original
+                    <strong>{{ ui.dinheiro(original.receitas_excluidas|sum(attribute='valor')) }}</strong>
+                </div>
+            </div></div>
+        </section>
     </div>
     {% if original.primeiro_negativo or original.primeiro_abaixo %}
         <div class="alert alert-{{ 'danger' if original.primeiro_negativo else 'warning' }}">
@@ -89,16 +111,19 @@
                 <h2 class="h5">Simular cenário</h2>
                 <form method="post" class="row g-2 align-items-end">
                     {{ ui.csrf() }}
-                    {{ ui.select('tipo', 'Ajuste', tipos.items(), true) }}
-                    {{ ui.campo('valor', 'Valor (R$)', valor=request.form.get('valor', ''), inputmode='decimal', required=true) }}
+                    {{ ui.select('tipo', 'Ajuste', [('', 'Sem ajuste adicional')] + (tipos.items()|list)) }}
+                    {{ ui.campo('valor', 'Valor (R$)', valor=request.form.get('valor', ''), inputmode='decimal') }}
                     {{ ui.campo('dia', 'Data', 'date', valor=request.form.get('dia', hoje.isoformat()), min=hoje.isoformat(), max=fim.isoformat(), required=true) }}
                     <div class="col">
                         <label><input type="checkbox" name="mensal" value="1" class="form-check-input me-1" {% if request.form.get('mensal') %}checked{% endif %}>Repetir mensalmente</label>
+                        <label class="d-block mt-1"><input type="checkbox" name="incluir_receitas_atrasadas" value="1"
+                            class="form-check-input me-1" {% if incluir_atrasadas %}checked{% endif %}>Considerar receitas atrasadas na simulação</label>
                         <p class="small text-muted mb-0">Em salário, informe a diferença em relação ao valor já previsto.</p>
                     </div>
                     <div class="col-auto"><button class="btn btn-primary">Comparar</button></div>
                 </form>
                 {% if simulado %}
+                    <div class="mt-3">{{ composicao.abrir('composicaoSimulacao') }}</div>
                     <div class="table-responsive mt-3">
                         <table class="table table-sm text-nowrap mb-0">
                             <thead><tr><th scope="col">Indicador</th><th scope="col">Original</th><th scope="col">Simulado</th></tr></thead>
@@ -116,6 +141,11 @@
             </div></div>
         </section>
     </div>
+    {{ composicao.modal('composicaoMensal', 'Composição do saldo previsto do mês atual', mensal) }}
+    {{ composicao.modal('composicaoPlanejamento', 'Composição da projeção original', original.composicao, original.receitas_excluidas) }}
+    {% if simulado %}
+        {{ composicao.modal('composicaoSimulacao', 'Composição do cenário simulado', simulado.composicao) }}
+    {% endif %}
 </main>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
@@ -125,7 +155,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const prazo = document.querySelector('select[name="prazo"]');
     prazo.value = {{ prazo | tojson }};
     const tipo = document.querySelector('select[name="tipo"]');
-    tipo.value = {{ request.form.get('tipo', 'receita') | tojson }};
+    tipo.value = {{ request.form.get('tipo', '') | tojson }};
     if (!window.Chart) return;
     const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
     const series = [

@@ -66,6 +66,8 @@ class CurriculoTest(unittest.TestCase):
         html = resposta.get_data(as_text=True)
         self.assertIn('Fluxo financeiro', html)
         self.assertIn('Abrir financeiro', html)
+        self.assertIn('data-bs-target="#composicaoSaldoPortal"', html)
+        self.assertIn('data-bs-target="#composicaoPlanejamentoPortal"', html)
         for termo in ('Perfil profissional', 'Status do perfil', '/especialista', 'servico=curriculo',
                       'curr&iacute;culo', '/admin/projetos', 'Carreira'):
             self.assertNotIn(termo, html)

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% import 'financas/_composicao.html' as composicao with context %}
 {% macro dinheiro(valor) -%}{{ (valor or 0) | formato_real }}{%- endmacro %}
 
 {% block content %}
@@ -54,10 +55,11 @@
                         </div>
 
                         <div class="client-finance-balance">
-                            <span>Saldo previsto</span>
+                            <span>Saldo previsto do mês</span>
                             <strong class="{{ 'text-danger' if saldo_previsto < 0 else 'text-success' }}">{{ dinheiro(saldo_previsto) }}</strong>
                         </div>
 
+                        {{ composicao.abrir('composicaoSaldoPortal') }}
                         <div class="client-mini-metrics">
                             <div>
                                 <span>Saldo atual</span>
@@ -75,6 +77,7 @@
 
                         {% if resumo_planejamento %}
                             <div class="small mt-3">Menor saldo em 30 dias <strong>{{ dinheiro(resumo_planejamento.minimo) }}</strong></div>
+                            {{ composicao.abrir('composicaoPlanejamentoPortal') }}
                             <a class="client-widget-link" href="{{ url_for('financas.planejamento', visao=visao_financeira) }}">Planejamento Financeiro <i class="bi bi-arrow-right"></i></a>
                         {% endif %}
                         <a href="{{ url_for('financas.dashboard', visao=visao_financeira) }}" class="client-widget-link">Ver dashboard financeiro <i class="bi bi-arrow-right"></i></a>
@@ -311,4 +314,11 @@
         </section>
     </div>
 </main>
+{% if modulo_financeiro %}
+    {{ composicao.modal('composicaoSaldoPortal', 'Composição do saldo previsto do mês', composicao_card) }}
+    {% if resumo_planejamento %}
+        {{ composicao.modal('composicaoPlanejamentoPortal', 'Composição do planejamento em 30 dias',
+                            resumo_planejamento.composicao, resumo_planejamento.receitas_excluidas) }}
+    {% endif %}
+{% endif %}
 {% endblock %}
