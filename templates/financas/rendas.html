@@ -332,13 +332,16 @@ function salvarEdicaoRenda(id) {
     .then(res => res.json())
     .then(data => {
         if (data.success) location.reload();
-        else alert("Erro ao salvar: " + (data.message || "não foi possível atualizar a renda."));
+        else {
+            window.hideLoading?.();
+            alert("Erro ao salvar: " + (data.message || "não foi possível atualizar a renda."));
+        }
     })
     .catch(error => {
+        window.hideLoading?.();
         console.error('Erro ao salvar renda:', error);
         alert('Não foi possível salvar a renda. Tente novamente.');
-    })
-    .finally(() => window.hideLoading?.());
+    });
 }
 
 function cancelarEdicaoRenda(id) {

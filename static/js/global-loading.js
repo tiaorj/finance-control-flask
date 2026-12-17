@@ -32,7 +32,7 @@
     };
 
     // Em bubbling, os onsubmit (incluindo confirm e handlers AJAX) já rodaram.
-    document.addEventListener('submit', event => {
+    window.addEventListener('submit', event => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
         const button = event.submitter;
@@ -50,13 +50,9 @@
         const state = { button, html: button?.innerHTML, value: button?.value, disabled: button?.disabled };
         forms.set(form, state);
         // Aguarda a montagem dos dados nativos: desabilitar antes disso removeria
-        // o name/value do botão do POST. Também respeita cancelamentos delegados.
+        // o name/value do botão do POST.
         setTimeout(() => {
             if (forms.get(form) !== state) return;
-            if (event.defaultPrevented) {
-                window.hideLoading();
-                return;
-            }
             if (!button) return;
             button.disabled = true;
             if (button.tagName === 'INPUT') button.value = message;
@@ -64,5 +60,7 @@
         }, 0);
     });
 
-    window.addEventListener('pageshow', () => window.hideLoading());
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) window.hideLoading();
+    });
 })();

@@ -160,7 +160,7 @@ test('AJAX com falha libera overlay e impede requisição duplicada', async () =
     assert.equal(state.alerts.length, 1);
 });
 
-test('baixa mantém overlay durante as duas requisições e restaura botão', async () => {
+test('baixa mantém overlay durante as duas requisições e até a navegação', async () => {
     const state = setup();
     state.get('modalBaixa').dataset.lancamentoId = '1';
     state.get('baixaValorReal').value = '10,00';
@@ -171,7 +171,7 @@ test('baixa mantém overlay durante as duas requisições e restaura botão', as
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(state.requests.length, 2);
     assert.equal(state.loadingMessages.length, 1);
-    assert.equal(state.busy(), false);
+    assert.equal(state.busy(), true);
     assert.equal(state.get('btnConfirmarBaixa').disabled, false);
 });
 
@@ -197,4 +197,18 @@ test('entradas libera overlay ao salvar e ao excluir, inclusive offline', async 
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(state.busy(), false);
     assert.deepEqual(state.loadingMessages, ['Salvando...', 'Excluindo...']);
+});
+
+test('edições rápidas mantêm overlay no reload e liberam em erro de validação', async () => {
+    for (const salvar of ['salvarValor', 'salvarEstimado']) {
+        for (const success of [true, false]) {
+            const state = setup(async () => ({ json: async () => ({ success }) }));
+            let recarregou = false;
+            state.context.location.reload = () => { recarregou = true; };
+            state.context[salvar](1);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(recarregou, success);
+            assert.equal(state.busy(), success);
+        }
+    }
 });

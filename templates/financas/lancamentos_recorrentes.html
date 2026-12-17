@@ -1,6 +1,71 @@
 {% extends "base.html" %}
 {% macro dinheiro(valor) -%}R$ {{ (valor or 0) | formato_real }}{%- endmacro %}
 
+{% macro campos(sufixo, editar=false) %}
+                <div class="{{ 'col-md-4' if editar else 'col-md-4 col-xl-3' }}">
+                    <label for="descricao{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Descrição</label>
+                    <input type="text" name="descricao" id="descricao{{ sufixo }}" class="form-control" maxlength="140" placeholder="Ex: Conta de luz" required>
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-4 col-xl-2' }}">
+                    <label for="categoria_id{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Categoria</label>
+                    <select name="categoria_id" id="categoria_id{{ sufixo }}" class="form-select" required>
+                        <option value="">Selecione...</option>
+                        {% for categoria in categorias %}
+                            <option value="{{ categoria.CategoriaId }}">{{ categoria.Nome }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-4 col-xl-2' }}">
+                    <label for="valor_estimado{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Valor estimado</label>
+                    <div class="input-group">
+                        <span class="input-group-text">R$</span>
+                        <input type="text" name="valor_estimado" id="valor_estimado{{ sufixo }}" class="form-control text-end" placeholder="0,00" {% if not editar %}required{% endif %}>
+                    </div>
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-4 col-xl-2' }}">
+                    <label for="data_inicio{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Início</label>
+                    <input type="date" name="data_inicio" id="data_inicio{{ sufixo }}" class="form-control" {% if not editar %}required{% endif %}>
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-2 col-xl-1' }}">
+                    <label for="dia_vencimento{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Dia</label>
+                    <input type="number" name="dia_vencimento" id="dia_vencimento{{ sufixo }}" class="form-control" min="1" max="31" placeholder="10">
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-4 col-xl-2' }}">
+                    <label for="periodicidade{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Periodicidade</label>
+                    <select name="periodicidade" id="periodicidade{{ sufixo }}" class="form-select" onchange="alternarIntervaloRecorrencia('{{ sufixo }}')">
+                        {% for valor, item in periodicidades.items() %}
+                            <option value="{{ valor }}">{{ item.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-3 col-xl-2' }} d-none" id="intervaloGrupo{{ sufixo }}">
+                    <label for="intervalo_meses{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">A cada meses</label>
+                    <input type="number" name="intervalo_meses" id="intervalo_meses{{ sufixo }}" class="form-control" min="1" value="1">
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-4 col-xl-2' }}">
+                    <label for="data_fim{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">Fim opcional</label>
+                    <input type="date" name="data_fim" id="data_fim{{ sufixo }}" class="form-control">
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-2 col-xl-1' }}">
+                    <label for="parcela_inicial{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">{{ 'Parcela atual' if editar else 'Parcela' }}</label>
+                    <input type="number" name="parcela_inicial" id="parcela_inicial{{ sufixo }}" class="form-control" min="1" placeholder="1">
+                </div>
+
+                <div class="{{ 'col-md-4' if editar else 'col-md-2 col-xl-1' }}">
+                    <label for="parcela_total{{ sufixo }}" class="form-label small fw-bold text-muted mb-1">{{ 'Total de parcelas' if editar else 'Total' }}</label>
+                    <input type="number" name="parcela_total" id="parcela_total{{ sufixo }}" class="form-control" min="1" placeholder="9">
+                </div>
+
+{% endmacro %}
+
 {% block content %}
 <style>
     .finance-page {
@@ -15,7 +80,16 @@
     }
 
     .table-finance {
-        min-width: 1180px;
+        min-width: 820px;
+        font-variant-numeric: tabular-nums;
+    }
+    .table-finance td { white-space: nowrap; }
+    .table-finance .descricao { white-space: normal; overflow-wrap: anywhere; min-width: 185px; }
+    .table-finance .inativa td:not(:last-child) { opacity: .72; }
+    .table-finance .categoria {
+        border-left: 4px solid var(--cor);
+        background: color-mix(in srgb, var(--cor) 12%, white);
+        color: #334155;
     }
 
     .table-finance th {
@@ -37,186 +111,149 @@
                 <div class="text-muted">Contas recorrentes que devem aparecer automaticamente nos meses seguintes.</div>
             </div>
 
-            <a href="{{ url_for('financas.dashboard') }}" class="btn btn-outline-primary fw-bold">
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-primary fw-bold" data-bs-toggle="collapse" data-bs-target="#novaFixa" aria-controls="novaFixa" aria-expanded="false">+ Nova despesa fixa</button>
+                <a href="{{ url_for('financas.dashboard') }}" class="btn btn-outline-primary fw-bold">
                 <i class="bi bi-arrow-left me-1"></i>Voltar ao financeiro
-            </a>
+                </a>
+            </div>
         </div>
 
-        <div class="finance-card bg-white p-3 mb-4">
+        <div class="collapse" id="novaFixa">
+          <div class="finance-card bg-white p-3 mb-4">
             <form method="POST" action="{{ url_for('financas.lancamentos_recorrentes') }}" class="row g-3 align-items-end">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="ativa" value="on">
 
-                <div class="col-md-4 col-xl-3">
-                    <label class="form-label small fw-bold text-muted mb-1">Descricao</label>
-                    <input type="text" name="descricao" class="form-control" maxlength="140" placeholder="Ex: Conta de luz" required>
-                </div>
-
-                <div class="col-md-4 col-xl-2">
-                    <label class="form-label small fw-bold text-muted mb-1">Categoria</label>
-                    <select name="categoria_id" class="form-select" required>
-                        <option value="">Selecione...</option>
-                        {% for categoria in categorias %}
-                            <option value="{{ categoria.CategoriaId }}">{{ categoria.Nome }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="col-md-4 col-xl-2">
-                    <label class="form-label small fw-bold text-muted mb-1">Valor estimado</label>
-                    <div class="input-group">
-                        <span class="input-group-text">R$</span>
-                        <input type="text" name="valor_estimado" class="form-control text-end" placeholder="0,00" required>
-                    </div>
-                </div>
-
-                <div class="col-md-4 col-xl-2">
-                    <label class="form-label small fw-bold text-muted mb-1">Inicio</label>
-                    <input type="date" name="data_inicio" class="form-control" required>
-                </div>
-
-                <div class="col-md-2 col-xl-1">
-                    <label class="form-label small fw-bold text-muted mb-1">Dia</label>
-                    <input type="number" name="dia_vencimento" class="form-control" min="1" max="31" placeholder="10">
-                </div>
-
-                <div class="col-md-4 col-xl-2">
-                    <label class="form-label small fw-bold text-muted mb-1">Periodicidade</label>
-                    <select name="periodicidade" id="periodicidadeNovaLancamento" class="form-select" onchange="alternarIntervaloRecorrencia('NovaLancamento')">
-                        {% for valor, item in periodicidades.items() %}
-                            <option value="{{ valor }}">{{ item.label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="col-md-3 col-xl-2 d-none" id="intervaloGrupoNovaLancamento">
-                    <label class="form-label small fw-bold text-muted mb-1">A cada meses</label>
-                    <input type="number" name="intervalo_meses" class="form-control" min="1" value="1">
-                </div>
-
-                <div class="col-md-4 col-xl-2">
-                    <label class="form-label small fw-bold text-muted mb-1">Fim opcional</label>
-                    <input type="date" name="data_fim" class="form-control">
-                </div>
-
-                <div class="col-md-2 col-xl-1">
-                    <label class="form-label small fw-bold text-muted mb-1">Parcela</label>
-                    <input type="number" name="parcela_inicial" class="form-control" min="1" placeholder="1">
-                </div>
-
-                <div class="col-md-2 col-xl-1">
-                    <label class="form-label small fw-bold text-muted mb-1">Total</label>
-                    <input type="number" name="parcela_total" class="form-control" min="1" placeholder="9">
-                </div>
-
+                {{ campos('NovaLancamento') }}
                 <div class="col-md-3 col-xl-1 d-grid">
                     <button type="submit" class="btn btn-success fw-bold" title="Adicionar">
                         <i class="bi bi-plus-circle"></i>
                     </button>
                 </div>
             </form>
+          </div>
         </div>
 
         <div class="finance-card bg-white">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 border-bottom">
                 <h6 class="fw-bold mb-0">Minhas despesas fixas</h6>
-                <span class="badge text-bg-light">{{ recorrentes|length }} cadastradas</span>
+                <span class="badge text-bg-light me-auto" id="quantidade" aria-live="polite"></span>
+                <div class="small text-muted" title="Valores ativos visíveis divididos pelo intervalo em meses">
+                    Total mensal ativo <strong class="text-dark ms-1 fs-6" id="totalAtivo"></strong>
+                </div>
             </div>
-
+            <div class="d-flex flex-wrap gap-2 p-3 align-items-center">
+                <input class="form-control flex-fill w-auto" type="search" id="buscaFixa" aria-label="Buscar por descrição" placeholder="Buscar por descrição">
+                <select class="form-select w-auto mw-100" id="categoriaFiltro" aria-label="Filtrar por categoria">
+                    <option value="">Todas as categorias</option>
+                    {% for categoria in categorias %}
+                        <option value="{{ categoria.CategoriaId }}">{{ categoria.Nome }}</option>
+                    {% endfor %}
+                </select>
+                <div class="d-flex gap-1" role="group" aria-label="Status">
+                    {% for valor, nome in [('', 'Todas'), ('on', 'Ativas'), ('off', 'Inativas')] %}
+                        <input class="btn-check" type="radio" name="statusFiltro" id="status{{ loop.index }}" value="{{ valor }}" {% if loop.first %}checked{% endif %}>
+                        <label class="btn btn-sm btn-outline-primary rounded-pill px-3" for="status{{ loop.index }}">{{ nome }}</label>
+                    {% endfor %}
+                </div>
+            </div>
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0 table-finance">
                     <thead class="table-light">
                         <tr>
-                            <th class="ps-3">Despesa</th>
-                            <th>Categoria</th>
+                            <th class="ps-3">Categoria</th>
+                            <th>Descrição</th>
                             <th class="text-end">Valor</th>
                             <th>Ciclo</th>
-                            <th>Periodo</th>
                             <th>Parcelas</th>
                             <th>Status</th>
-                            <th class="text-end pe-3">Acoes</th>
+                            <th class="text-end pe-3">Ações</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for item in recorrentes %}
-                            <tr>
-                                <td class="ps-3" style="min-width: 240px;">
-                                    <form id="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" method="POST" action="{{ url_for('financas.editar_lancamento_recorrente', id=item.LancamentoRecorrenteId) }}">
-                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                        <input type="text" name="descricao" class="form-control form-control-sm fw-bold" value="{{ item.Descricao }}" required>
-                                    </form>
+                            {% set dados = dict(
+                                descricao=item.Descricao, categoria_id=item.CategoriaId,
+                                valor_estimado=item.ValorEstimado|formato_real,
+                                dia_vencimento=item.DiaVencimento, periodicidade=item.Periodicidade,
+                                intervalo_meses=item.IntervaloMeses,
+                                data_inicio=item.DataInicio.isoformat() if item.DataInicio else '',
+                                data_fim=item.DataFim.isoformat() if item.DataFim else '',
+                                parcela_inicial=item.ParcelaInicial, parcela_total=item.ParcelaTotal,
+                                ativa='on' if item.Ativa else 'off'
+                            ) %}
+                            <tr class="{{ '' if item.Ativa else 'inativa' }}" data-despesa='{{ dados|tojson }}' data-valor="{{ item.ValorEstimado }}">
+                                <td class="ps-3">
+                                    <span class="badge categoria" style="--cor: {{ item.CategoriaCorHex or cor_padrao }}">{{ item.CategoriaNome or 'Sem categoria' }}</span>
                                 </td>
-                                <td style="min-width: 170px;">
-                                    <select name="categoria_id" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-select form-select-sm" required>
-                                        {% for categoria in categorias %}
-                                            <option value="{{ categoria.CategoriaId }}" {% if item.CategoriaId == categoria.CategoriaId %}selected{% endif %}>{{ categoria.Nome }}</option>
-                                        {% endfor %}
-                                    </select>
-                                </td>
-                                <td class="text-end" style="min-width: 150px;">
-                                    <div class="input-group input-group-sm">
-                                        <span class="input-group-text">R$</span>
-                                        <input type="text" name="valor_estimado" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control text-end" value="{{ item.ValorEstimado | formato_real }}">
+                                <td class="descricao">
+                                    <strong>{{ item.Descricao }}</strong>
+                                    <div class="small text-muted">
+                                        {{ 'Próx. ' ~ item.ProximaData.strftime('%d/%m/%Y') if item.ProximaData else 'Sem próxima data' }} · {{ item.Pagas }} paga(s)
                                     </div>
                                 </td>
-                                <td style="min-width: 220px;">
-                                    <div class="d-flex gap-2">
-                                        <input type="number" name="dia_vencimento" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control form-control-sm" min="1" max="31" value="{{ item.DiaVencimento }}" title="Dia">
-                                        <select name="periodicidade" id="periodicidadeLancamento{{ item.LancamentoRecorrenteId }}" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-select form-select-sm" onchange="alternarIntervaloRecorrencia('Lancamento{{ item.LancamentoRecorrenteId }}')">
-                                            {% for valor, periodicidade in periodicidades.items() %}
-                                                <option value="{{ valor }}" {% if item.Periodicidade == valor %}selected{% endif %}>{{ periodicidade.label }}</option>
-                                            {% endfor %}
-                                        </select>
-                                    </div>
-                                    <input type="number" name="intervalo_meses" id="intervaloGrupoLancamento{{ item.LancamentoRecorrenteId }}" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control form-control-sm mt-2 {% if item.Periodicidade != 'personalizado' %}d-none{% endif %}" min="1" value="{{ item.IntervaloMeses }}" placeholder="A cada meses">
+                                <td class="text-end fw-semibold">{{ dinheiro(item.ValorEstimado) }}</td>
+                                <td>Dia {{ item.DiaVencimento }} · {{ item.PeriodicidadeLabel }}</td>
+                                <td>
+                                    {% if item.ParcelaTotal %}
+                                        <span class="badge text-bg-light">{{ item.ParcelaInicial or 1 }}/{{ item.ParcelaTotal }}</span>
+                                    {% else %}
+                                        <span class="small text-muted">Contínua</span>
+                                    {% endif %}
                                 </td>
-                                <td style="min-width: 170px;">
-                                    <input type="date" name="data_inicio" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control form-control-sm mb-2" value="{{ item.DataInicio.strftime('%Y-%m-%d') if item.DataInicio else '' }}">
-                                    <input type="date" name="data_fim" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control form-control-sm" value="{{ item.DataFim.strftime('%Y-%m-%d') if item.DataFim else '' }}" title="Fim opcional">
-                                    <div class="small text-muted mt-1">
-                                        {% if item.ProximaData %}
-                                            Prox. {{ item.ProximaData.strftime('%d/%m/%Y') }}
-                                        {% else %}
-                                            Sem proxima
-                                        {% endif %}
-                                    </div>
-                                </td>
-                                <td style="min-width: 150px;">
-                                    <div class="d-flex gap-2">
-                                        <input type="number" name="parcela_inicial" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control form-control-sm" min="1" value="{{ item.ParcelaInicial or '' }}" placeholder="Atual">
-                                        <input type="number" name="parcela_total" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-control form-control-sm" min="1" value="{{ item.ParcelaTotal or '' }}" placeholder="Total">
-                                    </div>
-                                </td>
-                                <td style="min-width: 120px;">
-                                    <select name="ativa" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="form-select form-select-sm">
-                                        <option value="on" {% if item.Ativa %}selected{% endif %}>Ativa</option>
-                                        <option value="off" {% if not item.Ativa %}selected{% endif %}>Inativa</option>
-                                    </select>
-                                    <div class="small text-muted mt-1">{{ item.Pagas }} paga(s)</div>
-                                </td>
+                                <td><span class="badge rounded-pill text-bg-{{ 'success' if item.Ativa else 'secondary' }}">{{ 'Ativa' if item.Ativa else 'Inativa' }}</span></td>
                                 <td class="text-end pe-3">
-                                    <button type="submit" form="form-lancamento-recorrente-{{ item.LancamentoRecorrenteId }}" class="btn btn-sm btn-success fw-bold" title="Salvar">
-                                        <i class="bi bi-check-lg"></i>
+                                    <button type="button" class="btn btn-sm btn-outline-primary" title="Editar" aria-label="Editar {{ item.Descricao }}"
+                                            data-bs-toggle="modal" data-bs-target="#editarFixa"
+                                            data-url="{{ url_for('financas.editar_lancamento_recorrente', id=item.LancamentoRecorrenteId) }}">
+                                        <i class="bi bi-pencil"></i>
                                     </button>
                                     <form method="POST" action="{{ url_for('financas.excluir_lancamento_recorrente', id=item.LancamentoRecorrenteId) }}" class="d-inline" onsubmit="return confirm('Excluir ou desativar esta despesa recorrente?');">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger fw-bold" title="Excluir">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger fw-bold" title="Excluir" aria-label="Excluir {{ item.Descricao }}">
                                             <i class="bi bi-trash"></i>
                                         </button>
                                     </form>
-                                </td>
-                            </tr>
-                        {% else %}
-                            <tr>
-                                <td colspan="8" class="text-center text-muted py-5">
-                                    Nenhuma despesa recorrente cadastrada.
+          </div>
                                 </td>
                             </tr>
                         {% endfor %}
+                        <tr id="semFixas" hidden>
+                            <td colspan="7" class="text-center text-muted py-5">
+                                {{ 'Nenhuma despesa encontrada com esses filtros.' if recorrentes else 'Nenhuma despesa fixa cadastrada.' }}
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
         </div>
+    </div>
+</div>
+
+<div class="modal fade" id="editarFixa" tabindex="-1" aria-labelledby="tituloEditar" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <form method="POST" class="modal-content">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header">
+                <h5 class="modal-title" id="tituloEditar">Editar despesa fixa</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body row g-3 mx-0">
+                {{ campos('Editar', true) }}
+                <div class="col-md-4">
+                    <label for="ativaEditar" class="form-label small fw-bold text-muted mb-1">Status</label>
+                    <select class="form-select" id="ativaEditar" name="ativa">
+                        <option value="on">Ativa</option>
+                        <option value="off">Inativa</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                <button class="btn btn-primary" type="submit">Salvar alterações</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -231,9 +268,52 @@ function alternarIntervaloRecorrencia(sufixo) {
 
 window.addEventListener('DOMContentLoaded', () => {
     alternarIntervaloRecorrencia('NovaLancamento');
-    {% for item in recorrentes %}
-        alternarIntervaloRecorrencia('Lancamento{{ item.LancamentoRecorrenteId }}');
-    {% endfor %}
+    const modal = document.getElementById('editarFixa');
+    modal.addEventListener('show.bs.modal', event => {
+        const botao = event.relatedTarget;
+        const form = modal.querySelector('form');
+        form.action = botao.dataset.url;
+        const dados = JSON.parse(botao.closest('tr').dataset.despesa);
+        for (const [nome, valor] of Object.entries(dados)) {
+            form.elements.namedItem(nome).value = valor ?? '';
+        }
+        alternarIntervaloRecorrencia('Editar');
+    });
+
+    const busca = document.getElementById('buscaFixa');
+    const categoria = document.getElementById('categoriaFiltro');
+    const normalizar = texto => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+    const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+    const despesas = Array.from(document.querySelectorAll('[data-despesa]'), linha => {
+        const dados = JSON.parse(linha.dataset.despesa);
+        return {
+            linha, descricao: normalizar(dados.descricao), categoriaId: String(dados.categoria_id),
+            ativa: dados.ativa, mensal: Number(linha.dataset.valor) / dados.intervalo_meses
+        };
+    });
+
+    function filtrar() {
+        const termo = normalizar(busca.value);
+        const status = document.querySelector('[name="statusFiltro"]:checked').value;
+        let quantidade = 0;
+        let total = 0;
+        for (const item of despesas) {
+            item.linha.hidden = !item.descricao.includes(termo)
+                || (categoria.value !== '' && categoria.value !== item.categoriaId)
+                || (status !== '' && status !== item.ativa);
+            if (item.linha.hidden) continue;
+            quantidade++;
+            if (item.ativa === 'on') total += item.mensal;
+        }
+        document.getElementById('quantidade').textContent = quantidade === 1 ? '1 cadastrada' : `${quantidade} cadastradas`;
+        document.getElementById('totalAtivo').textContent = moeda.format(total);
+        document.getElementById('semFixas').hidden = quantidade > 0;
+    }
+
+    busca.addEventListener('input', filtrar);
+    categoria.addEventListener('change', filtrar);
+    document.querySelectorAll('[name="statusFiltro"]').forEach(input => input.addEventListener('change', filtrar));
+    filtrar();
 });
 </script>
 {% endblock %}

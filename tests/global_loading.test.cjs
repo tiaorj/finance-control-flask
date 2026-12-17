@@ -43,11 +43,11 @@ function setup() {
         overlay, label, body, context,
         visible: () => overlay.classes.has('is-visible'),
         tick: () => { while (timers.length) timers.shift()(); },
-        pageshow: () => windowHandlers.pageshow(),
+        pageshow: (persisted = true) => windowHandlers.pageshow({ persisted }),
         submit(form = new Form(), button = new Element(), cancelled = false) {
             const event = { target: form, submitter: button, defaultPrevented: cancelled,
                 preventDefault() { this.defaultPrevented = true; } };
-            handlers.submit(event);
+            windowHandlers.submit(event);
             return event;
         },
     };
@@ -117,12 +117,12 @@ test('pageshow restaura formulário e impede timers antigos de bloquear a págin
     assert.equal(state.visible(), false);
 });
 
-test('cancelamento delegado posterior também libera a interface', () => {
+test('pageshow normal mantém o POST em andamento', () => {
     const state = setup();
-    const event = state.submit();
-    event.preventDefault();
+    state.submit();
+    state.pageshow(false);
     state.tick();
-    assert.equal(state.visible(), false);
+    assert.equal(state.visible(), true);
 });
 
 test('utilitários AJAX bloqueiam duplicação e liberam para tentar novamente', () => {

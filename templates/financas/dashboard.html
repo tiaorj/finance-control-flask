@@ -1491,14 +1491,15 @@ function salvarEdicaoLancamento() {
             return;
         }
 
+        window.hideLoading?.();
         alert(data.message || "Nao foi possivel salvar o lancamento.");
     })
     .catch(error => {
+        window.hideLoading?.();
         console.error('Erro:', error);
         alert("Erro ao salvar o lancamento.");
     })
     .finally(() => {
-        window.hideLoading?.();
         botaoSalvar.disabled = false;
         botaoSalvar.innerHTML = '<i class="bi bi-check-lg me-1"></i>Salvar altera&ccedil;&otilde;es';
     });
@@ -1575,22 +1576,18 @@ function deletarGasto(id) {
             data = {};
         }
 
-        if (response.ok && data.success !== false) {
-            return data;
+        if (response.ok && data.success) {
+            window.location.reload();
+            return;
         }
-
+        window.hideLoading?.();
         alert(data.message || "Erro ao excluir lancamento.");
-        throw new Error('delete-failed');
-    })
-    .then(data => {
-        if (data.success) window.location.reload();
     })
     .catch(error => {
-        if (error.message === 'delete-failed') return;
+        window.hideLoading?.();
         console.error('Erro ao deletar:', error);
         alert("Erro ao excluir lancamento.");
-    })
-    .finally(() => window.hideLoading?.());
+    });
 }
 
 function dataHojeParaInput() {
@@ -1723,15 +1720,16 @@ function confirmarBaixa() {
             return;
         }
 
+        window.hideLoading?.();
         alert(data.message || "Pagamento confirmado, mas nao foi possivel atualizar o valor pago.");
     })
     .catch(error => {
+        window.hideLoading?.();
         if (error.message === 'baixa-failed') return;
         console.error('Erro:', error);
         alert("Erro ao processar a baixa no servidor.");
     })
     .finally(() => {
-        window.hideLoading?.();
         botaoConfirmar.disabled = false;
         botaoConfirmar.innerHTML = '<i class="bi bi-check-circle me-1"></i>Confirmar pagamento';
     });
@@ -1775,13 +1773,16 @@ function salvarEstimado(id, contexto = '') {
     .then(response => response.json())
     .then(data => {
         if (data.success) location.reload();
-        else alert("Erro: " + (data.message || "nao foi possivel salvar o valor estimado."));
+        else {
+            window.hideLoading?.();
+            alert("Erro: " + (data.message || "nao foi possivel salvar o valor estimado."));
+        }
     })
     .catch(error => {
+        window.hideLoading?.();
         console.error('Erro:', error);
         alert('Não foi possível salvar o valor estimado. Tente novamente.');
-    })
-    .finally(() => window.hideLoading?.());
+    });
 }
 
 function salvarValor(id, contexto = '') {
@@ -1799,13 +1800,16 @@ function salvarValor(id, contexto = '') {
     .then(response => response.json())
     .then(data => {
         if (data.success) location.reload();
-        else alert("Erro: " + (data.message || "não foi possível salvar o valor."));
+        else {
+            window.hideLoading?.();
+            alert("Erro: " + (data.message || "não foi possível salvar o valor."));
+        }
     })
     .catch(error => {
+        window.hideLoading?.();
         console.error('Erro:', error);
         alert('Não foi possível salvar o valor real. Tente novamente.');
-    })
-    .finally(() => window.hideLoading?.());
+    });
 }
 
 function formatCurrencyBR(value) {
