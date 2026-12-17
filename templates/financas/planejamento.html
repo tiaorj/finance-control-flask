@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% import 'financas/_controles.html' as ui with context %}
+{% block content %}
+<main class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h1 class="h3 mb-0">Planejamento Financeiro</h1>
+        <a class="btn btn-outline-primary" href="{{ url_for('financas.dashboard', visao=visao) }}">Voltar ao financeiro</a>
+    </div>
+    {% if visao == 'familia' %}
+        <p class="alert alert-info py-2">A visão família inclui os compromissos compartilhados e usa seu saldo e sua reserva.</p>
+    {% endif %}
+    <form method="get" class="row g-2 align-items-end mb-4">
+        {{ ui.select('visao', 'Visão', [('individual', 'Individual'), ('familia', 'Família')]) }}
+        {{ ui.select('prazo', 'Período', prazos.items()) }}
+        {{ ui.campo('fim', 'Data final do período personalizado', 'date', valor=fim.isoformat() if prazo == 'custom' else '', min=hoje.isoformat(), classe='col-sm-auto') }}
+        <div class="col-auto"><button class="btn btn-primary">Atualizar</button></div>
+    </form>
+    <div class="row g-3 mb-4">
+        {% for rotulo, chave in [('Saldo disponível hoje','inicial'), ('Saldo ao final','final'), ('Reserva mínima','reserva'),
+                                ('Disponível para gastar','disponivel'), ('Menor saldo previsto','minimo'), ('Comprometimento da renda','comprometimento')] %}
+            <div class="col-6 col-lg-4">
+                <article class="card h-100 shadow-sm"><div class="card-body">
+                    <h2 class="h6 text-muted">{{ rotulo }}</h2>
+                    <strong class="fs-5 {% if original[chave] is not none and original[chave] < 0 %}text-danger{% endif %}">
+                        {% if chave == 'comprometimento' %}
+                            {{ (original[chave]|formato_real ~ '%') if original[chave] is not none else 'Sem receita prevista' }}
+                        {% else %}
+                            {{ ui.dinheiro(original[chave]) }}
+                        {% endif %}
+                    </strong>
+                    {% if chave == 'minimo' %}<p class="small mb-0">{{ ui.data(original.data_minimo) }}</p>{% endif %}
+                </div></article>
+            </div>
+        {% endfor %}
+    </div>
+    {% if original.primeiro_negativo or original.primeiro_abaixo %}
+        <div class="alert alert-{{ 'danger' if original.primeiro_negativo else 'warning' }}">
+            {% if original.primeiro_abaixo %}<div>Primeiro dia abaixo da reserva em {{ ui.data(original.primeiro_abaixo) }}.</div>{% endif %}
+            {% if original.primeiro_negativo %}<div>Primeiro dia com saldo negativo em {{ ui.data(original.primeiro_negativo) }}.</div>{% endif %}
+            <div>Margem sobre a reserva no menor saldo de {{ ui.dinheiro(original.margem) }}.</div>
+        </div>
+    {% endif %}
+    <section class="card shadow-sm mb-4">
+        <div class="card-body">
+            <h2 class="h5">Evolução do saldo</h2>
+            <p class="text-muted small">{{ ui.data(hoje) }} a {{ ui.data(fim) }}</p>
+            <div style="height: 280px">
+                <canvas id="graficoPlanejamento" role="img" aria-label="Evolução diária do saldo e linha da reserva mínima"></canvas>
+            </div>
+        </div>
+    </section>
+    <section class="card shadow-sm mb-4">
+        <div class="card-body table-responsive">
+            <h2 class="h5">Resumo mensal</h2>
+            <table class="table table-sm align-middle text-nowrap">
+                <thead><tr>
+                    <th scope="col">Mês</th><th scope="col">Saldo inicial</th><th scope="col">Receitas</th>
+                    <th scope="col">Despesas</th><th scope="col">Saldo final</th><th scope="col">Reserva</th>
+                    <th scope="col">Margem</th><th scope="col">Situação no menor saldo</th>
+                </tr></thead>
+                <tbody>
+                    {% for mes in original.meses %}
+                        <tr>
+                            <th scope="row">{{ mes.mes.strftime('%m/%Y') }}</th>
+                            {% for chave in ('inicial', 'receitas', 'despesas', 'final', 'reserva', 'margem') %}
+                                <td>{{ ui.dinheiro(mes[chave]) }}</td>
+                            {% endfor %}
+                            <td><span class="badge text-bg-{{ mes.cor }}">{{ mes.situacao }}</span></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <div class="row g-3">
+        <section class="col-lg-4">
+            <div class="card shadow-sm h-100"><div class="card-body">
+                <h2 class="h5">Editar reserva mínima</h2>
+                <form method="post" class="row g-2 align-items-end">
+                    {{ ui.csrf() }}
+                    <input type="hidden" name="acao" value="salvar_reserva">
+                    {{ ui.campo('reserva', 'Valor (R$)', valor=original.reserva|formato_real, classe='col', inputmode='decimal', required=true) }}
+                    <div class="col-auto"><button class="btn btn-primary">Salvar</button></div>
+                </form>
+            </div></div>
+        </section>
+        <section class="col-lg-8">
+            <div class="card shadow-sm h-100"><div class="card-body">
+                <h2 class="h5">Simular cenário</h2>
+                <form method="post" class="row g-2 align-items-end">
+                    {{ ui.csrf() }}
+                    {{ ui.select('tipo', 'Ajuste', tipos.items(), true) }}
+                    {{ ui.campo('valor', 'Valor (R$)', valor=request.form.get('valor', ''), inputmode='decimal', required=true) }}
+                    {{ ui.campo('dia', 'Data', 'date', valor=request.form.get('dia', hoje.isoformat()), min=hoje.isoformat(), max=fim.isoformat(), required=true) }}
+                    <div class="col">
+                        <label><input type="checkbox" name="mensal" value="1" class="form-check-input me-1" {% if request.form.get('mensal') %}checked{% endif %}>Repetir mensalmente</label>
+                        <p class="small text-muted mb-0">Em salário, informe a diferença em relação ao valor já previsto.</p>
+                    </div>
+                    <div class="col-auto"><button class="btn btn-primary">Comparar</button></div>
+                </form>
+                {% if simulado %}
+                    <div class="table-responsive mt-3">
+                        <table class="table table-sm text-nowrap mb-0">
+                            <thead><tr><th scope="col">Indicador</th><th scope="col">Original</th><th scope="col">Simulado</th></tr></thead>
+                            <tbody>
+                                {% for rotulo, chave in [('Saldo final','final'), ('Menor saldo','minimo'), ('Margem sobre a reserva','margem'), ('Disponível para gastar','disponivel')] %}
+                                    <tr><th scope="row">{{ rotulo }}</th><td>{{ ui.dinheiro(original[chave]) }}</td><td>{{ ui.dinheiro(simulado[chave]) }}</td></tr>
+                                {% endfor %}
+                                {% for rotulo, chave in [('Data do menor saldo','data_minimo'), ('Primeiro dia abaixo da reserva','primeiro_abaixo'), ('Primeiro dia negativo','primeiro_negativo')] %}
+                                    <tr><th scope="row">{{ rotulo }}</th><td>{{ ui.data(original[chave]) }}</td><td>{{ ui.data(simulado[chave]) }}</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% endif %}
+            </div></div>
+        </section>
+    </div>
+</main>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const grafico = {{ grafico | tojson }};
+    const visao = document.querySelector('select[name="visao"]');
+    visao.value = {{ visao | tojson }};
+    const prazo = document.querySelector('select[name="prazo"]');
+    prazo.value = {{ prazo | tojson }};
+    const tipo = document.querySelector('select[name="tipo"]');
+    tipo.value = {{ request.form.get('tipo', 'receita') | tojson }};
+    if (!window.Chart) return;
+    const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+    const series = [
+        { label: 'Original', data: grafico.original, borderColor: '#0d6efd' },
+        { label: 'Reserva mínima', data: grafico.datas.map(() => grafico.reserva), borderColor: '#997404', borderDash: [6, 4] }
+    ];
+    if (grafico.simulado.length) series.push({ label: 'Simulado', data: grafico.simulado, borderColor: '#6f42c1' });
+    new Chart(document.getElementById('graficoPlanejamento'), {
+        type: 'line',
+        data: { labels: grafico.datas, datasets: series },
+        options: {
+            responsive: true, maintainAspectRatio: false, elements: { point: { radius: 0 } },
+            interaction: { intersect: false, mode: 'index' },
+            scales: { x: { ticks: { maxTicksLimit: 9 } }, y: { ticks: { callback: valor => moeda.format(valor) } } },
+            plugins: { tooltip: { callbacks: { label: item => item.dataset.label + ' ' + moeda.format(item.parsed.y) } } }
+        }
+    });
+});
+</script>
+{% endblock %}

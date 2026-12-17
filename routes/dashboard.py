@@ -1,4 +1,5 @@
-from datetime import datetime
+from calendar import monthrange
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from flask import Blueprint, render_template, request
@@ -12,9 +13,13 @@ from routes.financeiro_integracoes import sincronizar_assinaturas_periodo
 from routes.financas import (
     listar_carteiras_ativas,
     obter_resumo_carteiras,
-    sincronizar_caixa_com_carteiras,
+    sincronizar_lancamentos_recorrentes_periodo,
     sincronizar_rendas_recorrentes_periodo,
 )
+from services.financeiro.calculos import dinheiro
+from services.financeiro.fluxo_caixa import resumo_competencia
+from services.financeiro.projecoes import comparar_cenarios
+from services.financeiro.reservas import obter_reserva
 from routes.tarefas import montar_resumo_tarefas
 from routes.veiculos import montar_resumo_veiculos
 from routes.garantias import montar_resumo_garantias
@@ -61,6 +66,7 @@ def index():
     rendas_a_receber = 0.0
     contas_pendentes = 0.0
     proximas_contas = []
+    resumo_planejamento = None
     perfil_percentual = 0
     perfil_itens = []
     resumo_tarefas = {'proximas': []}
@@ -69,73 +75,36 @@ def index():
     carteiras = []
     resumo_carteiras = {'ativas': 0, 'saldo_total': 0.0}
 
+    if modulo_financeiro:
+        with get_db_cursor() as cursor:
+            sincronizar_assinaturas_periodo(cursor, usuario_id, hoje.month, hoje.year)
+            sincronizar_rendas_recorrentes_periodo(cursor, usuario_id, hoje.month, hoje.year)
+            sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, hoje.month, hoje.year)
+
     if modulo_financeiro or modulo_life or modulo_carreiras:
         with get_db_cursor() as cursor:
             if modulo_financeiro:
-                sincronizar_assinaturas_periodo(cursor, usuario_id, hoje.month, hoje.year)
-                sincronizar_rendas_recorrentes_periodo(cursor, usuario_id, hoje.month, hoje.year)
                 usuarios_financeiro = (
                     usuarios_visiveis_financeiro(cursor, usuario_id)
                     if modo_familia
                     else [usuario_id]
                 ) or [usuario_id]
-                usuarios_caixa = [usuario_id]
                 usuarios_placeholders = placeholders_sql(usuarios_financeiro)
-                usuarios_caixa_placeholders = placeholders_sql(usuarios_caixa)
 
-                financeiro_params = []
-                financeiro_params.extend(usuarios_financeiro)
-                financeiro_params.extend([hoje.month, hoje.year])
-                financeiro_params.extend(usuarios_financeiro)
-                financeiro_params.extend([hoje.month, hoje.year])
-                financeiro_params.extend(usuarios_financeiro)
-                financeiro_params.extend([hoje.month, hoje.year])
-                financeiro_params.extend(usuarios_caixa)
-                financeiro_params.extend([hoje.month, hoje.year])
-
-                cursor.execute(f"""
-                    SELECT
-                        ISNULL((
-                            SELECT SUM(ISNULL(ValorReal, 0))
-                            FROM FIN_Rendas
-                            WHERE UsuarioId IN ({usuarios_placeholders})
-                            AND MesReferencia = ?
-                            AND AnoReferencia = ?
-                            AND ISNULL(ValorReal, 0) > 0
-                        ), 0) AS RendasRecebidas,
-                        ISNULL((
-                            SELECT SUM(ISNULL(ValorPrevisto, 0))
-                            FROM FIN_Rendas
-                            WHERE UsuarioId IN ({usuarios_placeholders})
-                            AND MesReferencia = ?
-                            AND AnoReferencia = ?
-                            AND ISNULL(ValorReal, 0) <= 0
-                        ), 0) AS RendasAReceber,
-                        ISNULL((
-                            SELECT SUM(ISNULL(ValorEstimado, 0))
-                            FROM FIN_Lancamentos
-                            WHERE UsuarioId IN ({usuarios_placeholders})
-                            AND MesReferencia = ?
-                            AND AnoReferencia = ?
-                            AND Pago = 0
-                        ), 0) AS ContasPendentes,
-                        ISNULL((
-                            SELECT SUM(ISNULL(SaldoAtual, 0))
-                            FROM FIN_Caixa
-                            WHERE UsuarioId IN ({usuarios_caixa_placeholders})
-                            AND MesReferencia = ?
-                            AND AnoReferencia = ?
-                        ), 0) AS SaldoAtual
-                """, tuple(financeiro_params))
-                financeiro = cursor.fetchone()
+                reserva = obter_reserva(cursor, usuario_id)
+                resumo_planejamento, _ = comparar_cenarios(
+                    cursor, usuarios_financeiro, hoje.date(), hoje.date() + timedelta(days=30),
+                    reserva, usuarios_saldo=[usuario_id],
+                )
+                financeiro = resumo_competencia(cursor, usuarios_financeiro, hoje.month, hoje.year)
                 carteiras = listar_carteiras_ativas(cursor, usuario_id)
                 resumo_carteiras = obter_resumo_carteiras(cursor, usuario_id)
 
-                if resumo_carteiras['ativas'] > 0:
-                    sincronizar_caixa_com_carteiras(cursor, usuario_id, hoje.month, hoje.year)
-
                 cursor.execute(f"""
-                    SELECT TOP 4 L.LancamentoId, L.Descricao, L.ValorEstimado, L.DataVencimento, C.Nome AS CategoriaNome
+                    SELECT TOP 4 L.LancamentoId, L.Descricao, L.UsuarioId, L.DataVencimento,
+                           L.DataPagamento,
+                           L.ValorEstimado - CASE WHEN L.DataPagamento IS NULL THEN 0 ELSE ISNULL(L.ValorReal, 0) END AS ValorPendente,
+                           C.Nome AS CategoriaNome
                     FROM FIN_Lancamentos L
                     LEFT JOIN FIN_Categorias C ON L.CategoriaId = C.CategoriaId
                     WHERE L.UsuarioId IN ({usuarios_placeholders})
@@ -144,15 +113,12 @@ def index():
                 """, tuple(usuarios_financeiro))
                 proximas_contas = cursor.fetchall()
 
-                saldo_atual = (
-                    resumo_carteiras['saldo_total']
-                    if resumo_carteiras['ativas'] > 0
-                    else float(financeiro.SaldoAtual or 0)
-                )
-                rendas_recebidas = float(financeiro.RendasRecebidas or 0)
-                rendas_a_receber = float(financeiro.RendasAReceber or 0)
-                contas_pendentes = float(financeiro.ContasPendentes or 0)
-                saldo_previsto = saldo_atual + rendas_a_receber - contas_pendentes
+                saldo_atual = resumo_planejamento['inicial']
+                fim_mes = hoje.date().replace(day=monthrange(hoje.year, hoje.month)[1])
+                saldo_previsto = next(dia['saldo'] for dia in resumo_planejamento['dias'] if dia['data'] == fim_mes)
+                rendas_recebidas = dinheiro(financeiro.RendasRecebidas)
+                rendas_a_receber = dinheiro(financeiro.RendasAReceber)
+                contas_pendentes = dinheiro(financeiro.ContasPendentes)
 
             if modulo_carreiras:
                 perfil_percentual, perfil_itens = _perfil_status(cursor, usuario_id)
@@ -234,6 +200,9 @@ def index():
         modo_familia=modo_familia,
         mes_atual=hoje.strftime('%m/%Y'),
         saldo_atual=saldo_atual,
+        resumo_planejamento=resumo_planejamento,
+        hoje_financeiro=hoje.date(),
+        usuario_id=usuario_id,
         saldo_previsto=saldo_previsto,
         rendas_recebidas=rendas_recebidas,
         rendas_a_receber=rendas_a_receber,

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from routes import dashboard
 from routes.admin import User
+from services.financeiro.projecoes import projetar
 
 with patch.dict(os.environ, ENABLE_SCHEDULER='false'):
     from app import app, login_manager
@@ -52,6 +53,9 @@ class CurriculoTest(unittest.TestCase):
         self.enterContext(patch.multiple(
             dashboard, get_db_cursor=db, _perfil_status=perfil,
             sincronizar_assinaturas_periodo=MagicMock(), sincronizar_rendas_recorrentes_periodo=MagicMock(),
+            sincronizar_lancamentos_recorrentes_periodo=MagicMock(),
+            obter_reserva=MagicMock(return_value=0),
+            comparar_cenarios=lambda cursor, ids, inicio, fim, reserva, **kwargs: (projetar(0, [], inicio, fim), None),
             listar_carteiras_ativas=MagicMock(return_value=[]),
             obter_resumo_carteiras=MagicMock(return_value={'ativas': 0}),
             montar_resumo_tarefas=MagicMock(return_value={'proximas': []}),

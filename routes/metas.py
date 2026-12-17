@@ -6,7 +6,9 @@ from flask_login import current_user
 
 from database import get_db_cursor
 from helpers.sql import placeholders_sql
-from routes.financeiro_integracoes import ajustar_caixa, periodo_atual
+from routes.financeiro_integracoes import periodo_atual
+from services.financeiro.calculos import ZERO, dinheiro, ler_valor
+from services.financeiro.fluxo_caixa import ajustar_caixa, bloquear_usuario
 
 
 metas_bp = Blueprint('metas', __name__, url_prefix='/app/metas')
@@ -17,17 +19,11 @@ def usuario_atual_id():
     return int(current_user.get_id())
 
 
-def parse_money(valor, default=0.0):
-    if valor is None:
-        return default
-
-    valor_limpo = str(valor).replace('R$', '').replace(' ', '')
-    if ',' in valor_limpo:
-        valor_limpo = valor_limpo.replace('.', '').replace(',', '.')
+def parse_money(valor):
     try:
-        return float(valor_limpo) if valor_limpo else default
+        return ler_valor(valor)
     except ValueError:
-        return default
+        return ZERO
 
 
 def normalizar_data(valor):
@@ -156,6 +152,7 @@ def form(id):
                 return redirect(url_for('metas.form', id=id) if id else url_for('metas.form'))
 
         with get_db_cursor() as cursor:
+            bloquear_usuario(cursor, usuario_id)
             mes_ref, ano_ref = periodo_atual()
             if id:
                 cursor.execute("""
@@ -168,7 +165,7 @@ def form(id):
                     flash('Meta nÃ£o encontrada.', 'warning')
                     return redirect(url_for('metas.lista'))
 
-                valor_atual_anterior = float(meta_atual.ValorAtual or 0)
+                valor_atual_anterior = dinheiro(meta_atual.ValorAtual)
 
                 cursor.execute("""
                     UPDATE FIN_Metas
@@ -237,6 +234,7 @@ def movimentar(id):
         return redirect(url_for('metas.lista'))
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
         cursor.execute("""
             SELECT ValorAtual
             FROM FIN_Metas
@@ -248,7 +246,7 @@ def movimentar(id):
             flash('Meta não encontrada.', 'warning')
             return redirect(url_for('metas.lista'))
 
-        valor_atual = float(meta.ValorAtual or 0)
+        valor_atual = dinheiro(meta.ValorAtual)
         if tipo == 'retirada' and valor_atual <= 0:
             flash('Esta meta nÃ£o possui valor reservado para retirada.', 'warning')
             return redirect(url_for('metas.lista'))

@@ -34,7 +34,7 @@ class ListasFinanceirasTest(unittest.TestCase):
             self.enterContext(patch.multiple(module, current_user=user, usuario_atual_id=lambda: 1,
                                              get_db_cursor=self.db))
         self.enterContext(patch.multiple(financas, sincronizar_rendas_recorrentes_periodo=MagicMock(),
-                                         listar_carteiras_ativas=lambda *_: self.rows,
+                                         listar_carteiras_ativas=lambda *_: self.rows, saldo_disponivel=lambda *_: 100,
                                          obter_resumo_carteiras=lambda *_: dict(ativas=len(self.rows), saldo_total=100)))
         self.app = app
 
@@ -45,7 +45,7 @@ class ListasFinanceirasTest(unittest.TestCase):
             CarteiraId=3, CarteiraNome='Banco', CarteiraCorHex=None, Tipo='poupanca',
             TotalLancamentos=0, TotalRendas=0, Pendentes=0, Pagos=0, SaldoAtual=100,
             TotalPrevisto=100, TotalReal=10, RendaId=4, RendaRecorrenteId=5, ValorPrevisto=100,
-            ValorReal=10, RecorrenciaPeriodicidade='mensal', RecorrenciaIntervaloMeses=1,
+            ValorReal=10, DataRecebimento=date.today(), DataRecebimentoEfetivo=None, RecorrenciaPeriodicidade='mensal', RecorrenciaIntervaloMeses=1,
             DiaRecebimento=10, Periodicidade='personalizado', IntervaloMeses=2,
             DataInicio=date.today(), DataFim=None, TotalOcorrencias=1, Recebidas=0,
             AssinaturaId=6, Categoria=None, Ciclo='anual', Valor=120, DataRenovacao=date.today(),

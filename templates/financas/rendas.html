@@ -17,8 +17,9 @@
 {% macro campos(editar) %}
   {{ entrada.basicos() }}
   {{ ui.campo('valor_real','Valor recebido (R$)',valor='0,00') }}
+  {{ ui.campo('data_recebimento','Data prevista de recebimento','date',required='required') }}
+  {{ ui.campo('data_recebimento_efetivo','Data efetiva de recebimento','date',valor='' if editar else hoje_financeiro.isoformat(),max=hoje_financeiro.isoformat()) }}
   {% if not editar %}
-    {{ ui.campo('data_recebimento','Data de recebimento','date',required='required') }}
     <label class="col-auto"><input class="form-check-input me-2" type="checkbox" name="recorrente">Entrada recorrente</label>
     <div data-recorrencia hidden><div class="row g-3">{{ entrada.ciclo(periodicidades_renda) }}</div></div>
   {% endif %}
@@ -62,19 +63,24 @@
     {% set categoria = r.CategoriaNome or 'Sem categoria' %}
     {% set carteira = r.CarteiraNome or 'Sem carteira' %}
     {% set dados = dict(descricao=r.Descricao, categoria_renda_id=r.CategoriaRendaId, carteira_id=r.CarteiraId,
-        valor_previsto=r.ValorPrevisto|formato_real, valor_real=r.ValorReal|formato_real) %}
+        valor_previsto=r.ValorPrevisto|formato_real, valor_real=r.ValorReal|formato_real,
+        data_recebimento=r.DataRecebimento.isoformat() if r.DataRecebimento else '',
+        data_recebimento_efetivo=r.DataRecebimentoEfetivo.isoformat() if r.DataRecebimentoEfetivo else '') %}
     {% set valores = [r.ValorPrevisto,r.ValorReal,r.ValorAReceber] %}
     {{ ui.linha(r.Descricao, 2 if r.Recebida else 1, [categoria,carteira], valores, r.Recebida) }}
       <td>{{ ui.badge(categoria,r.CategoriaCorHex) }}</td>
       <td class="descricao"><strong>{{ r.Descricao }}</strong>
+        {% if r.DataRecebimento %}<div class="small text-muted">Prevista para {{ ui.data(r.DataRecebimento) }}</div>{% endif %}
         {% if r.Recorrente %}<div class="small text-muted"><i class="bi bi-arrow-repeat"></i> {{ r.RecorrenciaLabel }}</div>{% endif %}
       </td>
       <td>{{ ui.badge(carteira,r.CarteiraCorHex) }}</td>
       {% for valor in valores %}<td class="text-end fw-semibold">{{ ui.dinheiro(valor) }}</td>{% endfor %}
-      <td>{{ ui.status(r.Recebida,'Recebida','Pendente') }}</td>
+      <td>{{ ui.status(r.Recebida,'Recebida','Parcial' if r.ValorReal else 'Pendente') }}
+        {% if r.DataRecebimentoEfetivo %}<div class="small text-muted">{{ ui.data(r.DataRecebimentoEfetivo) }}</div>{% endif %}
+      </td>
       <td>
-        {% if not r.Recebida and carteiras %}
-          {{ ui.abrir(url_for('financas.receber_renda',id=r.RendaId),dict(carteira_id=r.CarteiraId),r.Descricao,'receber','check-circle','Receber') }}
+        {% if not r.Recebida %}
+          {{ ui.abrir(url_for('financas.receber_renda',id=r.RendaId),dict(carteira_id=r.CarteiraId, data_recebimento_efetivo=r.DataRecebimentoEfetivo.isoformat() if r.DataRecebimentoEfetivo else hoje_financeiro.isoformat()) if carteiras else dict(data_recebimento_efetivo=r.DataRecebimentoEfetivo.isoformat() if r.DataRecebimentoEfetivo else hoje_financeiro.isoformat()),r.Descricao,'receber','check-circle','Receber') }}
         {% else %}
           {% set acao = 'Reabrir' if r.Recebida else 'Receber' %}
           <form method="post" class="d-inline" action="{{ url_for('financas.reabrir_renda' if r.Recebida else 'financas.receber_renda',id=r.RendaId) }}">
@@ -90,7 +96,8 @@
 {% endblock %}
 
 {% block extras %}
-  {% if carteiras %}
-    {% call ui.modal('receber','Receber entrada','Confirmar recebimento') %}{{ entrada.carteira(true) }}{% endcall %}
-  {% endif %}
+  {% call ui.modal('receber','Receber entrada','Confirmar recebimento') %}
+    {% if carteiras %}{{ entrada.carteira(true) }}{% endif %}
+    {{ ui.campo('data_recebimento_efetivo','Data efetiva de recebimento','date',valor=hoje_financeiro.isoformat(),max=hoje_financeiro.isoformat()) }}
+  {% endcall %}
 {% endblock %}

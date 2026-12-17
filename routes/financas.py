@@ -1,19 +1,31 @@
-﻿from flask import Blueprint, render_template, request, redirect, url_for, flash
+from flask import Blueprint, render_template, request, redirect, url_for, flash
 from database import get_db_cursor
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 import calendar
-from math import isfinite
 from flask_login import current_user
 from helpers.sql import placeholders_sql
 from helpers.workspaces import usuarios_visiveis_financeiro
 from routes.assinaturas import montar_resumo_assinaturas
 from routes.financeiro_integracoes import sincronizar_assinaturas_periodo
 from routes.metas import montar_resumo_metas
+from services.financeiro.calculos import ZERO, data_efetiva, dinheiro, hoje_financeiro, ler_valor, restante_renda
+from services.financeiro.recorrencias import (
+    chave_periodo, data_fim_por_parcelas, data_recebimento_recorrente, data_vencimento_recorrente,
+    normalizar_data, numero_parcela_recorrente, periodo_por_chave,
+)
+from services.financeiro.fluxo_caixa import (
+    ajustar_caixa, aplicar_liquidacao, bloquear_usuario, definir_caixa, periodo_efetivo, resumo_competencia, saldo_disponivel, ultimo_caixa,
+)
+
+from services.financeiro.projecoes import (
+    Evento, PRAZOS, carregar_eventos, comparar_cenarios, fim_projecao, projetar,
+)
+from services.financeiro.reservas import obter_reserva, salvar_reserva
+from services.financeiro.simulacoes import TIPOS, eventos_simulados
 
 financas_bp = Blueprint('financas', __name__, url_prefix='/app/financeiro')
 financas_legacy_bp = Blueprint('financas_legacy', __name__, url_prefix='/financas')
-_SCHEMA_PARCELAS_VERIFICADO = False
 
 
 def usuario_atual_id():
@@ -68,27 +80,14 @@ def legacy_categorias():
     return redirect(url_for('financas.categorias', **request.args))
 
 
-def parse_money(valor, default=0.0):
-    if valor is None:
-        return default
-
-    valor_limpo = str(valor).replace('R$', '').replace(' ', '')
-    if ',' in valor_limpo:
-        valor_limpo = valor_limpo.replace('.', '').replace(',', '.')
+def parse_money(valor, default=ZERO):
     try:
-        return float(valor_limpo) if valor_limpo else default
+        return ler_valor(valor)
     except ValueError:
         return default
 
 
-def parse_money_strict(valor):
-    if valor is None or str(valor).strip() == '':
-        raise ValueError
-
-    valor_limpo = str(valor).replace('R$', '').replace(' ', '')
-    if ',' in valor_limpo:
-        valor_limpo = valor_limpo.replace('.', '').replace(',', '.')
-    return float(valor_limpo)
+parse_money_strict = ler_valor
 
 
 def parse_int_opcional(valor):
@@ -180,7 +179,7 @@ def normalizar_periodo(mes=None, ano=None):
         ano += 1
         mes = 1
 
-    return mes, ano
+    return mes, min(max(ano, 1), 9999)
 
 
 def periodo_anterior(mes, ano):
@@ -191,63 +190,11 @@ def periodo_proximo(mes, ano):
     return (1, ano + 1) if mes == 12 else (mes + 1, ano)
 
 
-def chave_periodo(mes, ano):
-    return ano * 12 + mes
-
-
-def normalizar_data(valor):
-    if isinstance(valor, datetime):
-        return valor.date()
-    if isinstance(valor, date):
-        return valor
-    if isinstance(valor, str) and valor:
-        return datetime.strptime(valor[:10], '%Y-%m-%d').date()
-    return None
-
-
 def data_vencimento_no_destino(data_origem, mes_destino, ano_destino):
     dia_origem = getattr(data_origem, 'day', None) or 10
     ultimo_dia = calendar.monthrange(ano_destino, mes_destino)[1]
     dia = min(dia_origem, ultimo_dia)
     return date(ano_destino, mes_destino, dia)
-
-
-def somar_meses(data_base, meses):
-    total_meses = data_base.month - 1 + int(meses or 0)
-    ano = data_base.year + total_meses // 12
-    mes = total_meses % 12 + 1
-    dia = min(data_base.day, calendar.monthrange(ano, mes)[1])
-    return date(ano, mes, dia)
-
-
-def data_fim_por_parcelas(data_inicio, parcela_inicial, parcela_total, intervalo_meses=1):
-    if not data_inicio or not parcela_inicial or not parcela_total:
-        return None
-    meses_ate_ultima = (int(parcela_total) - int(parcela_inicial)) * max(int(intervalo_meses or 1), 1)
-    return somar_meses(data_inicio, meses_ate_ultima)
-
-
-def numero_parcela_recorrente(lancamento_recorrente, mes, ano):
-    parcela_total = getattr(lancamento_recorrente, 'ParcelaTotal', None)
-    if not parcela_total:
-        return None
-
-    data_inicio = normalizar_data(lancamento_recorrente.DataInicio)
-    if not data_inicio:
-        return None
-
-    periodo_inicio = chave_periodo(data_inicio.month, data_inicio.year)
-    periodo_destino = chave_periodo(mes, ano)
-    delta_periodos = periodo_destino - periodo_inicio
-    intervalo = max(int(lancamento_recorrente.IntervaloMeses or 1), 1)
-    if delta_periodos < 0 or delta_periodos % intervalo != 0:
-        return None
-
-    parcela_inicial = int(getattr(lancamento_recorrente, 'ParcelaInicial', None) or 1)
-    parcela_numero = parcela_inicial + (delta_periodos // intervalo)
-    if parcela_numero > int(parcela_total):
-        return None
-    return parcela_numero
 
 
 def validar_parcelas(parcela_numero, parcela_total, data_inicio=None, data_fim=None, intervalo_meses=1):
@@ -271,102 +218,6 @@ def validar_parcelas(parcela_numero, parcela_total, data_inicio=None, data_fim=N
     return None
 
 
-def garantir_schema_parcelas_lancamentos(cursor):
-    global _SCHEMA_PARCELAS_VERIFICADO
-    if _SCHEMA_PARCELAS_VERIFICADO:
-        return
-
-    comandos = [
-        """
-        IF COL_LENGTH('dbo.FIN_Lancamentos', 'ParcelaNumero') IS NULL
-            ALTER TABLE dbo.FIN_Lancamentos ADD ParcelaNumero INT NULL
-        """,
-        """
-        IF COL_LENGTH('dbo.FIN_Lancamentos', 'ParcelaTotal') IS NULL
-            ALTER TABLE dbo.FIN_Lancamentos ADD ParcelaTotal INT NULL
-        """,
-        """
-        IF COL_LENGTH('dbo.FIN_LancamentosRecorrentes', 'ParcelaInicial') IS NULL
-            ALTER TABLE dbo.FIN_LancamentosRecorrentes ADD ParcelaInicial INT NULL
-        """,
-        """
-        IF COL_LENGTH('dbo.FIN_LancamentosRecorrentes', 'ParcelaTotal') IS NULL
-            ALTER TABLE dbo.FIN_LancamentosRecorrentes ADD ParcelaTotal INT NULL
-        """,
-    ]
-
-    for comando in comandos:
-        cursor.execute(comando)
-
-    _SCHEMA_PARCELAS_VERIFICADO = True
-
-
-def data_recebimento_recorrente(renda_recorrente, mes, ano):
-    data_inicio = normalizar_data(renda_recorrente.DataInicio)
-    if not data_inicio:
-        return None
-
-    periodo_inicio = chave_periodo(data_inicio.month, data_inicio.year)
-    periodo_destino = chave_periodo(mes, ano)
-    if periodo_destino < periodo_inicio:
-        return None
-
-    intervalo = max(int(renda_recorrente.IntervaloMeses or 1), 1)
-    if (periodo_destino - periodo_inicio) % intervalo != 0:
-        return None
-
-    dia = min(int(renda_recorrente.DiaRecebimento or data_inicio.day), calendar.monthrange(ano, mes)[1])
-    data_ocorrencia = date(ano, mes, dia)
-    data_fim = normalizar_data(renda_recorrente.DataFim)
-    if data_fim and data_ocorrencia > data_fim:
-        return None
-
-    return data_ocorrencia
-
-
-def data_vencimento_recorrente(lancamento_recorrente, mes, ano):
-    data_inicio = normalizar_data(lancamento_recorrente.DataInicio)
-    if not data_inicio:
-        return None
-
-    periodo_inicio = chave_periodo(data_inicio.month, data_inicio.year)
-    periodo_destino = chave_periodo(mes, ano)
-    if periodo_destino < periodo_inicio:
-        return None
-
-    intervalo = max(int(lancamento_recorrente.IntervaloMeses or 1), 1)
-    if (periodo_destino - periodo_inicio) % intervalo != 0:
-        return None
-
-    dia = min(int(lancamento_recorrente.DiaVencimento or data_inicio.day), calendar.monthrange(ano, mes)[1])
-    data_ocorrencia = date(ano, mes, dia)
-    data_fim = normalizar_data(lancamento_recorrente.DataFim)
-    if data_fim and data_ocorrencia > data_fim:
-        return None
-
-    if getattr(lancamento_recorrente, 'ParcelaTotal', None) and numero_parcela_recorrente(lancamento_recorrente, mes, ano) is None:
-        return None
-
-    return data_ocorrencia
-
-
-def ajustar_caixa(cursor, usuario_id, mes, ano, delta):
-    if not delta:
-        return
-
-    cursor.execute("""
-        UPDATE FIN_Caixa
-        SET SaldoAtual = ISNULL(SaldoAtual, 0) + ?, DataAtualizacao = GETDATE()
-        WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
-    """, (delta, usuario_id, mes, ano))
-
-    if cursor.rowcount == 0:
-        cursor.execute("""
-            INSERT INTO FIN_Caixa (UsuarioId, MesReferencia, AnoReferencia, SaldoAtual, DataAtualizacao)
-            VALUES (?, ?, ?, ?, GETDATE())
-        """, (usuario_id, mes, ano, delta))
-
-
 def obter_resumo_carteiras(cursor, usuario_id):
     cursor.execute("""
         SELECT
@@ -380,7 +231,7 @@ def obter_resumo_carteiras(cursor, usuario_id):
     return {
         'total': int(resumo.TotalCarteiras or 0) if resumo else 0,
         'ativas': int(resumo.Ativas or 0) if resumo else 0,
-        'saldo_total': float(resumo.SaldoTotal or 0) if resumo else 0.0,
+        'saldo_total': dinheiro(resumo.SaldoTotal) if resumo else ZERO,
     }
 
 
@@ -414,7 +265,7 @@ def movimentar_carteira(cursor, usuario_id, carteira_id, delta):
         UPDATE FIN_Carteiras
         SET SaldoAtual = ISNULL(SaldoAtual, 0) + ?,
             DataAtualizacao = SYSUTCDATETIME()
-        WHERE CarteiraId = ? AND UsuarioId = ? AND Ativa = 1
+        WHERE CarteiraId = ? AND UsuarioId = ?
     """, (delta, carteira_id, usuario_id))
     return cursor.rowcount > 0
 
@@ -437,24 +288,42 @@ def ignorar_sincronizacao_lancamento_recorrente(cursor, usuario_id, lancamento_i
     """, (lancamento_id, usuario_id))
 
 
-def sincronizar_caixa_com_carteiras(cursor, usuario_id, mes, ano):
+def sincronizar_caixa_com_carteiras(cursor, usuario_id, mes, ano, tinha_carteiras=False):
     resumo = obter_resumo_carteiras(cursor, usuario_id)
-    if resumo['ativas'] == 0:
+    if resumo['ativas'] or tinha_carteiras:
+        definir_caixa(cursor, usuario_id, mes, ano, resumo['saldo_total'])
+
+
+def liquidar(cursor, usuario_id, registro, valor_anterior, valor_novo, carteira_nova, dia_anterior, dia_novo):
+    anterior = (valor_anterior, registro.CarteiraId, periodo_efetivo(dia_anterior, registro))
+    novo = (valor_novo, carteira_nova, periodo_efetivo(dia_novo, registro))
+    aplicar_liquidacao(cursor, usuario_id, anterior, novo, hoje_financeiro(), movimentar_carteira, ajustar_caixa)
+
+
+def data_liquidacao(valor, anterior, liquidado):
+    if valor:
+        return data_efetiva(valor)
+    if liquidado:
+        return normalizar_data(anterior)
+    return hoje_financeiro()
+
+
+def carteira_liquidacao(cursor, usuario_id, carteira_id, anterior, valor):
+    if not valor:
         return None
+    try:
+        carteira = int(carteira_id) if carteira_id else None
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Carteira inválida.') from exc
+    if carteira and (carteira == anterior or carteira_ativa_existe(cursor, usuario_id, carteira)):
+        return carteira
+    if carteira or obter_resumo_carteiras(cursor, usuario_id)['ativas']:
+        raise ValueError('Selecione uma carteira válida para a movimentação.')
+    return None
 
-    cursor.execute("""
-        UPDATE FIN_Caixa
-        SET SaldoAtual = ?, DataAtualizacao = GETDATE()
-        WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
-    """, (resumo['saldo_total'], usuario_id, mes, ano))
 
-    if cursor.rowcount == 0:
-        cursor.execute("""
-            INSERT INTO FIN_Caixa (UsuarioId, MesReferencia, AnoReferencia, SaldoAtual, DataAtualizacao)
-            VALUES (?, ?, ?, ?, GETDATE())
-        """, (usuario_id, mes, ano, resumo['saldo_total']))
-
-    return resumo['saldo_total']
+def gasto_real(gasto):
+    return dinheiro(gasto.ValorReal) if gasto.Pago or gasto.DataPagamento else ZERO
 
 
 def criar_ocorrencia_renda_recorrente(cursor, usuario_id, renda_recorrente, data_recebimento, mes, ano):
@@ -466,6 +335,7 @@ def criar_ocorrencia_renda_recorrente(cursor, usuario_id, renda_recorrente, data
         INSERT INTO FIN_Rendas
         (UsuarioId, CategoriaRendaId, CarteiraId, RendaRecorrenteId, Descricao,
          ValorPrevisto, ValorReal, DataRecebimento, MesReferencia, AnoReferencia)
+        OUTPUT INSERTED.RendaId
         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
     """, (
         usuario_id,
@@ -473,16 +343,16 @@ def criar_ocorrencia_renda_recorrente(cursor, usuario_id, renda_recorrente, data
         carteira_id,
         renda_recorrente.RendaRecorrenteId,
         renda_recorrente.Descricao,
-        float(renda_recorrente.ValorPrevisto or 0),
+        dinheiro(renda_recorrente.ValorPrevisto),
         data_recebimento,
         mes,
         ano,
     ))
-    cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
     return int(cursor.fetchone()[0])
 
 
 def sincronizar_rendas_recorrentes_periodo(cursor, usuario_id, mes, ano, renda_recorrente_id=None):
+    bloquear_usuario(cursor, usuario_id)
     params = [usuario_id]
     filtro = ''
     if renda_recorrente_id:
@@ -505,8 +375,8 @@ def sincronizar_rendas_recorrentes_periodo(cursor, usuario_id, mes, ano, renda_r
             continue
 
         cursor.execute("""
-            SELECT O.OcorrenciaId, O.RendaId, R.RendaId AS RendaExistente
-            FROM FIN_RendaRecorrenteOcorrencias O
+            SELECT O.OcorrenciaId, O.RendaId, R.RendaId AS RendaExistente, O.Ignorado
+            FROM FIN_RendaRecorrenteOcorrencias O WITH (UPDLOCK, HOLDLOCK)
             LEFT JOIN FIN_Rendas R
                 ON R.RendaId = O.RendaId AND R.UsuarioId = O.UsuarioId
             WHERE O.UsuarioId = ? AND O.RendaRecorrenteId = ?
@@ -514,10 +384,18 @@ def sincronizar_rendas_recorrentes_periodo(cursor, usuario_id, mes, ano, renda_r
         """, (usuario_id, recorrente.RendaRecorrenteId, mes, ano))
         ocorrencia = cursor.fetchone()
 
-        if ocorrencia and ocorrencia.RendaExistente:
+        if ocorrencia and (ocorrencia.Ignorado or ocorrencia.RendaExistente):
             continue
 
-        renda_id = criar_ocorrencia_renda_recorrente(cursor, usuario_id, recorrente, data_recebimento, mes, ano)
+        cursor.execute("""
+            SELECT TOP 1 RendaId FROM FIN_Rendas
+            WHERE UsuarioId = ? AND RendaRecorrenteId = ? AND MesReferencia = ? AND AnoReferencia = ?
+            ORDER BY RendaId
+        """, (usuario_id, recorrente.RendaRecorrenteId, mes, ano))
+        existente = cursor.fetchone()
+        renda_id = existente.RendaId if existente else criar_ocorrencia_renda_recorrente(
+            cursor, usuario_id, recorrente, data_recebimento, mes, ano,
+        )
 
         if ocorrencia:
             cursor.execute("""
@@ -541,25 +419,25 @@ def criar_ocorrencia_lancamento_recorrente(cursor, usuario_id, lancamento_recorr
         INSERT INTO FIN_Lancamentos
         (UsuarioId, CategoriaId, LancamentoRecorrenteId, Descricao, ValorEstimado, ValorReal,
          DataVencimento, MesReferencia, AnoReferencia, Pago, ParcelaNumero, ParcelaTotal)
+        OUTPUT INSERTED.LancamentoId
         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)
     """, (
         usuario_id,
         lancamento_recorrente.CategoriaId,
         lancamento_recorrente.LancamentoRecorrenteId,
         lancamento_recorrente.Descricao,
-        float(lancamento_recorrente.ValorEstimado or 0),
+        dinheiro(lancamento_recorrente.ValorEstimado),
         data_vencimento,
         mes,
         ano,
         parcela_numero,
         parcela_total,
     ))
-    cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
     return int(cursor.fetchone()[0])
 
 
 def sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, mes, ano, lancamento_recorrente_id=None):
-    garantir_schema_parcelas_lancamentos(cursor)
+    bloquear_usuario(cursor, usuario_id)
 
     params = [usuario_id]
     filtro = ''
@@ -585,7 +463,7 @@ def sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, mes, ano, la
         cursor.execute("""
             SELECT O.OcorrenciaId, O.LancamentoId, L.LancamentoId AS LancamentoExistente,
                    ISNULL(O.Ignorado, 0) AS Ignorado
-            FROM FIN_LancamentoRecorrenteOcorrencias O
+            FROM FIN_LancamentoRecorrenteOcorrencias O WITH (UPDLOCK, HOLDLOCK)
             LEFT JOIN FIN_Lancamentos L
                 ON L.LancamentoId = O.LancamentoId AND L.UsuarioId = O.UsuarioId
             WHERE O.UsuarioId = ? AND O.LancamentoRecorrenteId = ?
@@ -599,8 +477,14 @@ def sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, mes, ano, la
         if ocorrencia and ocorrencia.LancamentoExistente:
             continue
 
-        lancamento_id = criar_ocorrencia_lancamento_recorrente(
-            cursor, usuario_id, recorrente, data_vencimento, mes, ano
+        cursor.execute("""
+            SELECT TOP 1 LancamentoId FROM FIN_Lancamentos
+            WHERE UsuarioId = ? AND LancamentoRecorrenteId = ? AND MesReferencia = ? AND AnoReferencia = ?
+            ORDER BY LancamentoId
+        """, (usuario_id, recorrente.LancamentoRecorrenteId, mes, ano))
+        existente = cursor.fetchone()
+        lancamento_id = existente.LancamentoId if existente else criar_ocorrencia_lancamento_recorrente(
+            cursor, usuario_id, recorrente, data_vencimento, mes, ano,
         )
 
         if ocorrencia:
@@ -659,12 +543,12 @@ def remover_ocorrencias_renda_recorrente_pendentes(cursor, usuario_id, renda_rec
         FROM FIN_RendaRecorrenteOcorrencias O
         LEFT JOIN FIN_Rendas R
             ON R.RendaId = O.RendaId AND R.UsuarioId = O.UsuarioId
-        WHERE O.UsuarioId = ? AND O.RendaRecorrenteId = ?
+        WHERE O.UsuarioId = ? AND O.RendaRecorrenteId = ? AND O.Ignorado = 0
     """, (usuario_id, renda_recorrente_id))
     ocorrencias = cursor.fetchall()
 
     for ocorrencia in ocorrencias:
-        valor_real = float(ocorrencia.ValorReal or 0)
+        valor_real = dinheiro(ocorrencia.ValorReal)
         if valor_real <= 0:
             cursor.execute("""
                 DELETE FROM FIN_Rendas
@@ -678,7 +562,7 @@ def remover_ocorrencias_renda_recorrente_pendentes(cursor, usuario_id, renda_rec
 
 def remover_ocorrencias_lancamento_recorrente_pendentes(cursor, usuario_id, lancamento_recorrente_id):
     cursor.execute("""
-        SELECT O.OcorrenciaId, O.LancamentoId, ISNULL(L.ValorReal, 0) AS ValorReal, L.Pago
+        SELECT O.OcorrenciaId, O.LancamentoId, ISNULL(L.ValorReal, 0) AS ValorReal, L.Pago, L.DataPagamento
         FROM FIN_LancamentoRecorrenteOcorrencias O
         LEFT JOIN FIN_Lancamentos L
             ON L.LancamentoId = O.LancamentoId AND L.UsuarioId = O.UsuarioId
@@ -687,10 +571,10 @@ def remover_ocorrencias_lancamento_recorrente_pendentes(cursor, usuario_id, lanc
     ocorrencias = cursor.fetchall()
 
     for ocorrencia in ocorrencias:
-        if ocorrencia.Pago is None or not ocorrencia.Pago:
+        if not ocorrencia.Pago and not ocorrencia.DataPagamento:
             cursor.execute("""
                 DELETE FROM FIN_Lancamentos
-                WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0
+                WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0 AND DataPagamento IS NULL
             """, (ocorrencia.LancamentoId, usuario_id))
             cursor.execute("""
                 DELETE FROM FIN_LancamentoRecorrenteOcorrencias
@@ -710,7 +594,7 @@ def encerrar_replicacao_lancamento(cursor, usuario_id, lancamento_id, recorrente
     cursor.execute("""
         SELECT L.LancamentoId
         FROM FIN_Lancamentos L WITH (UPDLOCK, HOLDLOCK)
-        WHERE L.UsuarioId = ? AND L.LancamentoId <> ? AND L.Pago = 0
+        WHERE L.UsuarioId = ? AND L.LancamentoId <> ? AND L.Pago = 0 AND L.DataPagamento IS NULL
           AND (L.AnoReferencia > ? OR (L.AnoReferencia = ? AND L.MesReferencia > ?))
           AND (L.LancamentoRecorrenteId = ? OR EXISTS (
               SELECT 1 FROM FIN_LancamentoRecorrenteOcorrencias O
@@ -749,7 +633,7 @@ def total_ocorrencias_lancamento_recorrente_pagas(cursor, usuario_id, lancamento
         JOIN FIN_Lancamentos L
             ON L.LancamentoId = O.LancamentoId AND L.UsuarioId = O.UsuarioId
         WHERE O.UsuarioId = ? AND O.LancamentoRecorrenteId = ?
-          AND L.Pago = 1
+          AND (L.Pago = 1 OR L.DataPagamento IS NOT NULL)
     """, (usuario_id, lancamento_recorrente_id))
     return int(cursor.fetchone()[0] or 0)
 
@@ -871,7 +755,6 @@ def ler_dados_lancamento_recorrente_form():
 
 
 def criar_regra_recorrente_a_partir_lancamento(cursor, usuario_id, lancamento_id, dados_lancamento):
-    garantir_schema_parcelas_lancamentos(cursor)
 
     cursor.execute("""
         SELECT ISNULL(L.LancamentoRecorrenteId, O.LancamentoRecorrenteId) AS LancamentoRecorrenteId
@@ -895,6 +778,7 @@ def criar_regra_recorrente_a_partir_lancamento(cursor, usuario_id, lancamento_id
         INSERT INTO FIN_LancamentosRecorrentes
         (UsuarioId, CategoriaId, Descricao, ValorEstimado, DiaVencimento,
          Periodicidade, IntervaloMeses, DataInicio, DataFim, Ativa, ParcelaInicial, ParcelaTotal)
+        OUTPUT INSERTED.LancamentoRecorrenteId
         VALUES (?, ?, ?, ?, ?, 'mensal', 1, ?, ?, 1, ?, ?)
     """, (
         usuario_id,
@@ -907,7 +791,6 @@ def criar_regra_recorrente_a_partir_lancamento(cursor, usuario_id, lancamento_id
         parcela_numero,
         parcela_total,
     ))
-    cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
     recorrente_id = int(cursor.fetchone()[0])
 
     cursor.execute("""
@@ -930,221 +813,47 @@ def criar_regra_recorrente_a_partir_lancamento(cursor, usuario_id, lancamento_id
     return recorrente_id
 
 
-def periodo_por_chave(chave):
-    ano = (chave - 1) // 12
-    mes = chave - (ano * 12)
-    return mes, ano
+def montar_fluxo_caixa_diario(cursor, usuario_id, mes, ano, saldo_atual, usuarios_ids=None, hoje=None):
+    usuarios = usuarios_ids or [usuario_id]
+    hoje = hoje or hoje_financeiro()
+    inicio = date(ano, mes, 1)
+    fim = date(ano, mes, calendar.monthrange(ano, mes)[1])
+    inicial = dinheiro(saldo_atual)
+    efetivos = []
+    if inicio <= hoje:
+        for tabela, campo, tipo, sinal in (
+            ('FIN_Rendas', 'DataRecebimentoEfetivo', 'receita', 1),
+            ('FIN_Lancamentos', 'DataPagamento', 'despesa', -1),
+        ):
+            cursor.execute(f"""
+                SELECT {campo} AS Dia, ValorReal FROM {tabela}
+                WHERE UsuarioId = ? AND {campo} BETWEEN ? AND ?
+            """, (usuario_id, inicio, min(fim, hoje)))
+            efetivos.extend(Evento(normalizar_data(r.Dia), sinal*dinheiro(r.ValorReal), tipo, 'efetivo')
+                             for r in cursor.fetchall())
+        inicial -= sum((evento.valor for evento in efetivos), ZERO)
 
+    if fim >= hoje:
+        previstos = carregar_eventos(cursor, usuarios, hoje, fim)
+        if inicio > hoje:
+            inicial += sum((evento.valor for evento in previstos if evento.dia < inicio), ZERO)
+        efetivos.extend(previstos)
 
-def saldo_transportado_periodo(
-    cursor,
-    usuario_id,
-    mes,
-    ano,
-    profundidade=12,
-    usuarios_ids=None,
-    usuarios_caixa_ids=None,
-):
-    if profundidade <= 0:
-        return 0.0
-
-    usuarios_ids = usuarios_ids or [usuario_id]
-    usuarios_caixa_ids = usuarios_caixa_ids or [usuario_id]
-    usuarios_placeholders = placeholders_sql(usuarios_ids)
-    usuarios_caixa_placeholders = placeholders_sql(usuarios_caixa_ids)
-    chave_atual = chave_periodo(mes, ano)
-    chave_inicio = chave_atual - profundidade
-    chave_fim = chave_atual - 1
-    mes_inicio, ano_inicio = periodo_por_chave(chave_inicio)
-    mes_fim, ano_fim = periodo_por_chave(chave_fim)
-    params_periodo = (
-        ano_inicio, ano_inicio, mes_inicio,
-        ano_fim, ano_fim, mes_fim,
-    )
-    params_caixa = tuple(usuarios_caixa_ids) + params_periodo
-    params_financeiro = tuple(usuarios_ids) + params_periodo
-    resumos = {}
-
-    for chave in range(chave_inicio, chave_fim + 1):
-        mes_ref, ano_ref = periodo_por_chave(chave)
-        resumos[chave] = {
-            'mes': mes_ref,
-            'ano': ano_ref,
-            'saldo_bancario': 0.0,
-            'rendas_a_receber': 0.0,
-            'contas_pendentes': 0.0,
-        }
-
-    cursor.execute(f"""
-        SELECT
-            MesReferencia,
-            AnoReferencia,
-            SUM(SaldoBancario) AS SaldoBancario,
-            SUM(RendasAReceber) AS RendasAReceber,
-            SUM(ContasPendentes) AS ContasPendentes
-        FROM (
-            SELECT
-                MesReferencia,
-                AnoReferencia,
-                SUM(ISNULL(SaldoAtual, 0)) AS SaldoBancario,
-                0 AS RendasAReceber,
-                0 AS ContasPendentes
-            FROM FIN_Caixa
-            WHERE UsuarioId IN ({usuarios_caixa_placeholders})
-            AND (AnoReferencia > ? OR (AnoReferencia = ? AND MesReferencia >= ?))
-            AND (AnoReferencia < ? OR (AnoReferencia = ? AND MesReferencia <= ?))
-            GROUP BY MesReferencia, AnoReferencia
-
-            UNION ALL
-
-            SELECT
-                MesReferencia,
-                AnoReferencia,
-                0 AS SaldoBancario,
-                SUM(
-                    CASE
-                        WHEN ISNULL(ValorReal, 0) > 0 THEN 0
-                        ELSE ISNULL(ValorPrevisto, 0)
-                    END
-                ) AS RendasAReceber,
-                0 AS ContasPendentes
-            FROM FIN_Rendas
-            WHERE UsuarioId IN ({usuarios_placeholders})
-            AND (AnoReferencia > ? OR (AnoReferencia = ? AND MesReferencia >= ?))
-            AND (AnoReferencia < ? OR (AnoReferencia = ? AND MesReferencia <= ?))
-            GROUP BY MesReferencia, AnoReferencia
-
-            UNION ALL
-
-            SELECT
-                MesReferencia,
-                AnoReferencia,
-                0 AS SaldoBancario,
-                0 AS RendasAReceber,
-                SUM(ISNULL(ValorEstimado, 0)) AS ContasPendentes
-            FROM FIN_Lancamentos
-            WHERE UsuarioId IN ({usuarios_placeholders}) AND Pago = 0
-            AND (AnoReferencia > ? OR (AnoReferencia = ? AND MesReferencia >= ?))
-            AND (AnoReferencia < ? OR (AnoReferencia = ? AND MesReferencia <= ?))
-            GROUP BY MesReferencia, AnoReferencia
-        ) resumo
-        GROUP BY MesReferencia, AnoReferencia
-    """, params_caixa + params_financeiro + params_financeiro)
-    for item in cursor.fetchall():
-        chave = chave_periodo(item.MesReferencia, item.AnoReferencia)
-        if chave in resumos:
-            resumos[chave]['saldo_bancario'] = float(item.SaldoBancario or 0)
-            resumos[chave]['rendas_a_receber'] = float(item.RendasAReceber or 0)
-            resumos[chave]['contas_pendentes'] = float(item.ContasPendentes or 0)
-
-    saldo_transportado = 0.0
-    for chave in range(chave_inicio, chave_fim + 1):
-        resumo = resumos[chave]
-        sobra = (
-            resumo['saldo_bancario']
-            + saldo_transportado
-            + resumo['rendas_a_receber']
-            - resumo['contas_pendentes']
-        )
-        saldo_transportado = max(sobra, 0.0)
-
-    return saldo_transportado
-
-
-def montar_fluxo_caixa_diario(cursor, usuario_id, mes, ano, saldo_disponivel, usuarios_ids=None):
-    usuarios_ids = usuarios_ids or [usuario_id]
-    usuarios_placeholders = placeholders_sql(usuarios_ids)
-    ultimo_dia = calendar.monthrange(ano, mes)[1]
-    entradas_por_dia = {dia: 0.0 for dia in range(1, ultimo_dia + 1)}
-    saidas_por_dia = {dia: 0.0 for dia in range(1, ultimo_dia + 1)}
-    entradas_recebidas = 0.0
-    saidas_pagas = 0.0
-
-    cursor.execute(f"""
-        SELECT Descricao, ValorPrevisto, ISNULL(ValorReal, 0) AS ValorReal, DataRecebimento
-        FROM FIN_Rendas
-        WHERE UsuarioId IN ({usuarios_placeholders}) AND MesReferencia = ? AND AnoReferencia = ?
-        ORDER BY DataRecebimento, RendaId
-    """, tuple(usuarios_ids) + (mes, ano))
-    rendas_periodo = cursor.fetchall()
-
-    for renda in rendas_periodo:
-        data_ref = normalizar_data(renda.DataRecebimento) or date(ano, mes, 1)
-        dia = min(max(data_ref.day, 1), ultimo_dia)
-        valor_real = float(renda.ValorReal or 0)
-        valor_previsto = float(renda.ValorPrevisto or 0)
-        valor = valor_real if valor_real > 0 else valor_previsto
-        if valor <= 0:
-            continue
-        entradas_por_dia[dia] += valor
-        if valor_real > 0:
-            entradas_recebidas += valor_real
-
-    cursor.execute(f"""
-        SELECT Descricao, ValorEstimado, ISNULL(ValorReal, 0) AS ValorReal, Pago, DataVencimento
-        FROM FIN_Lancamentos
-        WHERE UsuarioId IN ({usuarios_placeholders}) AND MesReferencia = ? AND AnoReferencia = ?
-        ORDER BY DataVencimento, LancamentoId
-    """, tuple(usuarios_ids) + (mes, ano))
-    lancamentos_periodo = cursor.fetchall()
-
-    for lancamento in lancamentos_periodo:
-        data_ref = normalizar_data(lancamento.DataVencimento) or date(ano, mes, 1)
-        dia = min(max(data_ref.day, 1), ultimo_dia)
-        valor_real = float(lancamento.ValorReal or 0)
-        valor_estimado = float(lancamento.ValorEstimado or 0)
-        pago = bool(lancamento.Pago)
-        valor = valor_real if pago else valor_estimado
-        if valor <= 0:
-            continue
-        saidas_por_dia[dia] += valor
-        if pago and valor_real > 0:
-            saidas_pagas += valor_real
-
-    saldo_inicial = float(saldo_disponivel or 0) - entradas_recebidas + saidas_pagas
-    saldo_dia = saldo_inicial
-    labels = []
-    entradas = []
-    saidas = []
-    saldos = []
-    saldo_minimo = None
-    dia_saldo_minimo = None
-    primeiro_risco = None
-    saldo_primeiro_risco = None
-
-    for dia in range(1, ultimo_dia + 1):
-        saldo_dia += entradas_por_dia[dia]
-        saldo_dia -= saidas_por_dia[dia]
-        saldo_arredondado = round(saldo_dia, 2)
-
-        labels.append(f'{dia:02d}/{mes:02d}')
-        entradas.append(round(entradas_por_dia[dia], 2))
-        saidas.append(round(saidas_por_dia[dia], 2))
-        saldos.append(saldo_arredondado)
-
-        if saldo_minimo is None or saldo_arredondado < saldo_minimo:
-            saldo_minimo = saldo_arredondado
-            dia_saldo_minimo = dia
-
-        if primeiro_risco is None and saldo_arredondado < 0:
-            primeiro_risco = dia
-            saldo_primeiro_risco = saldo_arredondado
-
+    resultado = projetar(inicial, efetivos, inicio, fim)
+    dias = resultado['dias']
     return {
-        'labels': labels,
-        'saldos': saldos,
-        'entradas': entradas,
-        'saidas': saidas,
-        'saidas_negativas': [-valor for valor in saidas],
-        'saldo_inicial': round(saldo_inicial, 2),
-        'saldo_final': saldos[-1] if saldos else round(saldo_inicial, 2),
-        'saldo_minimo': saldo_minimo if saldo_minimo is not None else round(saldo_inicial, 2),
-        'dia_saldo_minimo': dia_saldo_minimo,
-        'primeiro_dia_negativo': primeiro_risco,
-        'saldo_primeiro_dia_negativo': saldo_primeiro_risco,
-        'risco_descoberto': primeiro_risco is not None,
-        'total_entradas': round(sum(entradas), 2),
-        'total_saidas': round(sum(saidas), 2),
+        'labels': [d['data'].strftime('%d/%m') for d in dias],
+        'saldos': [float(d['saldo']) for d in dias],
+        'entradas': [float(d['entradas']) for d in dias],
+        'saidas_negativas': [-float(d['saidas']) for d in dias],
+        'saldo_inicial': inicial,
+        'saldo_final': resultado['final'],
+        'saldo_minimo': resultado['minimo'],
+        'dia_saldo_minimo': resultado['data_minimo'].day,
+        'primeiro_dia_negativo': resultado['primeiro_negativo'].day if resultado['primeiro_negativo'] else None,
+        'risco_descoberto': resultado['primeiro_negativo'] is not None,
+        'total_entradas': resultado['meses'][0]['receitas'],
+        'total_saidas': resultado['meses'][0]['despesas'],
     }
 
 
@@ -1171,6 +880,7 @@ def carteiras():
             return redirect(url_for('financas.carteiras'))
 
         with get_db_cursor() as cursor:
+            bloquear_usuario(cursor, usuario_id)
             cursor.execute("""
                 SELECT CarteiraId
                 FROM FIN_Carteiras
@@ -1242,6 +952,8 @@ def editar_carteira(id):
         return redirect(url_for('financas.carteiras'))
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
+        tinha_carteiras = obter_resumo_carteiras(cursor, usuario_id)['ativas'] > 0
         cursor.execute("""
             UPDATE FIN_Carteiras
             SET Nome = ?, Tipo = ?, SaldoAtual = ?, CorHex = ?, Ativa = ?,
@@ -1253,7 +965,7 @@ def editar_carteira(id):
             flash('Carteira nao encontrada.', 'warning')
             return redirect(url_for('financas.carteiras'))
 
-        sincronizar_caixa_com_carteiras(cursor, usuario_id, mes_atual, ano_atual)
+        sincronizar_caixa_com_carteiras(cursor, usuario_id, mes_atual, ano_atual, tinha_carteiras)
 
     flash('Carteira atualizada.', 'success')
     return redirect(url_for('financas.carteiras'))
@@ -1265,6 +977,8 @@ def excluir_carteira(id):
     mes_atual, ano_atual = periodo_atual()
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
+        tinha_carteiras = obter_resumo_carteiras(cursor, usuario_id)['ativas'] > 0
         cursor.execute("""
             SELECT CarteiraId
             FROM FIN_Carteiras
@@ -1296,7 +1010,7 @@ def excluir_carteira(id):
             """, (id, usuario_id))
             flash('Carteira excluida.', 'success')
 
-        sincronizar_caixa_com_carteiras(cursor, usuario_id, mes_atual, ano_atual)
+        sincronizar_caixa_com_carteiras(cursor, usuario_id, mes_atual, ano_atual, tinha_carteiras)
 
     return redirect(url_for('financas.carteiras'))
 
@@ -1516,6 +1230,7 @@ def rendas_recorrentes():
                 INSERT INTO FIN_RendasRecorrentes
                 (UsuarioId, CategoriaRendaId, CarteiraId, Descricao, ValorPrevisto,
                  DiaRecebimento, Periodicidade, IntervaloMeses, DataInicio, DataFim, Ativa)
+                OUTPUT INSERTED.RendaRecorrenteId
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 usuario_id,
@@ -1530,7 +1245,6 @@ def rendas_recorrentes():
                 dados['data_fim'],
                 dados['ativa'],
             ))
-            cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
             renda_recorrente_id = int(cursor.fetchone()[0])
 
             if dados['ativa']:
@@ -1640,6 +1354,7 @@ def editar_renda_recorrente(id):
         return redirect(url_for('financas.rendas_recorrentes'))
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
         cursor.execute("""
             SELECT RendaRecorrenteId
             FROM FIN_RendasRecorrentes
@@ -1697,6 +1412,7 @@ def excluir_renda_recorrente(id):
     usuario_id = usuario_atual_id()
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
         cursor.execute("""
             SELECT RendaRecorrenteId
             FROM FIN_RendasRecorrentes
@@ -1742,7 +1458,6 @@ def lancamentos_recorrentes():
             return redirect(url_for('financas.lancamentos_recorrentes'))
 
         with get_db_cursor() as cursor:
-            garantir_schema_parcelas_lancamentos(cursor)
 
             cursor.execute("""
                 SELECT CategoriaId
@@ -1757,6 +1472,7 @@ def lancamentos_recorrentes():
                 INSERT INTO FIN_LancamentosRecorrentes
                 (UsuarioId, CategoriaId, Descricao, ValorEstimado, DiaVencimento,
                  Periodicidade, IntervaloMeses, DataInicio, DataFim, Ativa, ParcelaInicial, ParcelaTotal)
+                OUTPUT INSERTED.LancamentoRecorrenteId
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 usuario_id,
@@ -1772,7 +1488,6 @@ def lancamentos_recorrentes():
                 dados['parcela_inicial'],
                 dados['parcela_total'],
             ))
-            cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
             lancamento_recorrente_id = int(cursor.fetchone()[0])
 
             if dados['ativa']:
@@ -1783,7 +1498,6 @@ def lancamentos_recorrentes():
         return redirect(url_for('financas.lancamentos_recorrentes'))
 
     with get_db_cursor() as cursor:
-        garantir_schema_parcelas_lancamentos(cursor)
         sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, mes_atual, ano_atual)
 
         cursor.execute("""
@@ -1875,7 +1589,7 @@ def editar_lancamento_recorrente(id):
         return redirect(url_for('financas.lancamentos_recorrentes'))
 
     with get_db_cursor() as cursor:
-        garantir_schema_parcelas_lancamentos(cursor)
+        bloquear_usuario(cursor, usuario_id)
 
         cursor.execute("""
             SELECT LancamentoRecorrenteId
@@ -1932,6 +1646,7 @@ def excluir_lancamento_recorrente(id):
     usuario_id = usuario_atual_id()
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
         cursor.execute("""
             SELECT LancamentoRecorrenteId
             FROM FIN_LancamentosRecorrentes
@@ -2020,6 +1735,56 @@ def adicionar_gasto():
     return render_template('financas/form_gasto.html',
                            categorias=categorias, mes=mes_sel, ano=ano_sel)
 
+@financas_bp.route('/planejamento', methods=['GET', 'POST'])
+def planejamento():
+    usuario_id = usuario_atual_id()
+    hoje = hoje_financeiro()
+    visao = 'familia' if request.args.get('visao') == 'familia' else 'individual'
+    prazo = request.args.get('prazo', '30')
+
+    if request.method == 'POST' and request.form.get('acao') == 'salvar_reserva':
+        try:
+            with get_db_cursor() as cursor:
+                salvar_reserva(cursor, usuario_id, ler_valor(request.form.get('reserva')))
+            flash('Reserva mínima atualizada.', 'success')
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+        return redirect(url_for('financas.planejamento', visao=visao, prazo=prazo, fim=request.args.get('fim')))
+
+    fim_custom = request.args.get('fim', '')
+    simulacoes = []
+    fim = None
+    try:
+        fim = fim_projecao(hoje, prazo, date.fromisoformat(fim_custom) if prazo == 'custom' and fim_custom else None)
+        tipo = request.form.get('tipo')
+        if tipo:
+            simulacoes = eventos_simulados(
+                tipo, ler_valor(request.form.get('valor')),
+                date.fromisoformat(request.form.get('dia') or hoje.isoformat()), hoje, fim,
+                mensal=request.form.get('mensal') == '1',
+            )
+    except ValueError as exc:
+        flash(str(exc) if str(exc).endswith('.') else 'Confira a data informada.', 'warning')
+        if fim is None:
+            prazo, fim = '30', fim_projecao(hoje, '30')
+
+    with get_db_cursor() as cursor:
+        usuarios = usuarios_visiveis_financeiro(cursor, usuario_id) if visao == 'familia' else [usuario_id]
+        reserva = obter_reserva(cursor, usuario_id)
+        original, simulado = comparar_cenarios(
+            cursor, usuarios or [usuario_id], hoje, fim, reserva, simulacoes, usuarios_saldo=[usuario_id],
+        )
+
+    grafico = {
+        'datas': [hoje.strftime('%d/%m/%Y')] + [dia['data'].strftime('%d/%m/%Y') for dia in original['dias']],
+        'original': [float(original['inicial'])] + [float(dia['saldo']) for dia in original['dias']],
+        'reserva': float(reserva),
+        'simulado': ([float(simulado['inicial'])] + [float(dia['saldo']) for dia in simulado['dias']]) if simulado else [],
+    }
+    return render_template('financas/planejamento.html', hoje=hoje, fim=fim, prazo=prazo, prazos=PRAZOS,
+                           tipos=TIPOS, visao=visao, original=original, simulado=simulado, grafico=grafico)
+
+
 @financas_bp.route('/dashboard')
 @financas_bp.route('', strict_slashes=False)
 def dashboard():
@@ -2034,89 +1799,45 @@ def dashboard():
     anos_lista = sorted({ano_atual - 1, ano_atual, ano_sel - 1, ano_sel, ano_sel + 1})
     visao_financeira = 'familia' if request.args.get('visao') == 'familia' else 'individual'
     modo_familia = visao_financeira == 'familia'
-    usuarios_caixa = [usuario_id]
+    hoje = hoje_financeiro()
 
     with get_db_cursor() as cursor:
         sincronizar_assinaturas_periodo(cursor, usuario_id, mes_sel, ano_sel)
         sincronizar_rendas_recorrentes_periodo(cursor, usuario_id, mes_sel, ano_sel)
         sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, mes_sel, ano_sel)
+
+    with get_db_cursor() as cursor:
         usuarios_financeiro = (
             usuarios_visiveis_financeiro(cursor, usuario_id)
             if modo_familia
             else [usuario_id]
         ) or [usuario_id]
         usuarios_placeholders = placeholders_sql(usuarios_financeiro)
-        usuarios_caixa_placeholders = placeholders_sql(usuarios_caixa)
 
-        resumo_params = []
-        resumo_params.extend(usuarios_financeiro)
-        resumo_params.extend([mes_sel, ano_sel])
-        resumo_params.extend(usuarios_financeiro)
-        resumo_params.extend([mes_sel, ano_sel])
-        resumo_params.extend(usuarios_financeiro)
-        resumo_params.extend([mes_sel, ano_sel])
-        resumo_params.extend(usuarios_financeiro)
-        resumo_params.extend([mes_sel, ano_sel])
-        resumo_params.extend(usuarios_financeiro)
-        resumo_params.extend([ano_sel, ano_sel, mes_sel])
-        resumo_params.extend(usuarios_caixa)
-        resumo_params.extend([mes_sel, ano_sel])
-
-        cursor.execute(f"""
-            SELECT
-                ISNULL((
-                    SELECT SUM(ISNULL(ValorReal, 0))
-                    FROM FIN_Rendas
-                    WHERE UsuarioId IN ({usuarios_placeholders}) AND MesReferencia = ? AND AnoReferencia = ?
-                    AND ISNULL(ValorReal, 0) > 0
-                ), 0) AS RendasRecebidas,
-                ISNULL((
-                    SELECT SUM(ISNULL(ValorPrevisto, 0))
-                    FROM FIN_Rendas
-                    WHERE UsuarioId IN ({usuarios_placeholders}) AND MesReferencia = ? AND AnoReferencia = ?
-                    AND ISNULL(ValorReal, 0) <= 0
-                ), 0) AS RendasAReceber,
-                ISNULL((
-                    SELECT SUM(ISNULL(ValorReal, 0))
-                    FROM FIN_Lancamentos
-                    WHERE UsuarioId IN ({usuarios_placeholders}) AND Pago = 1
-                    AND MesReferencia = ? AND AnoReferencia = ?
-                ), 0) AS PagasMes,
-                ISNULL((
-                    SELECT SUM(ISNULL(ValorEstimado, 0))
-                    FROM FIN_Lancamentos
-                    WHERE UsuarioId IN ({usuarios_placeholders}) AND Pago = 0
-                    AND MesReferencia = ? AND AnoReferencia = ?
-                ), 0) AS ContasPendentesMes,
-                ISNULL((
-                    SELECT SUM(ISNULL(ValorReal, 0))
-                    FROM FIN_Lancamentos
-                    WHERE UsuarioId IN ({usuarios_placeholders}) AND Pago = 1
-                    AND (AnoReferencia < ? OR (AnoReferencia = ? AND MesReferencia <= ?))
-                ), 0) AS PagasAcumuladas,
-                ISNULL((
-                    SELECT SUM(ISNULL(SaldoAtual, 0))
-                    FROM FIN_Caixa
-                    WHERE UsuarioId IN ({usuarios_caixa_placeholders}) AND MesReferencia = ? AND AnoReferencia = ?
-                ), 0) AS SaldoBancario
-        """, tuple(resumo_params))
-        resumo_mes = cursor.fetchone()
-        rendas_recebidas = float(resumo_mes.RendasRecebidas or 0)
-        rendas_a_receber = float(resumo_mes.RendasAReceber or 0)
+        reserva = obter_reserva(cursor, usuario_id)
+        resumo_planejamento, _ = comparar_cenarios(
+            cursor, usuarios_financeiro, hoje, hoje + timedelta(days=30), reserva,
+            usuarios_saldo=[usuario_id],
+        )
+        resumo_mes = resumo_competencia(cursor, usuarios_financeiro, mes_sel, ano_sel)
+        rendas_recebidas = dinheiro(resumo_mes.RendasRecebidas)
+        rendas_a_receber = dinheiro(resumo_mes.RendasAReceber)
         rendas_previstas = rendas_recebidas + rendas_a_receber
-        pagas_mes = float(resumo_mes.PagasMes or 0)
-        contas_pendentes_mes = float(resumo_mes.ContasPendentesMes or 0)
-        pagas_acumuladas = float(resumo_mes.PagasAcumuladas or 0)
-        saldo_bancario = float(resumo_mes.SaldoBancario or 0)
+        pagas_mes = dinheiro(resumo_mes.PagasMes)
+        contas_pendentes_mes = dinheiro(resumo_mes.ContasPendentes)
+        cursor.execute(f"""
+            SELECT SUM(ValorReal) FROM FIN_Lancamentos
+            WHERE UsuarioId IN ({usuarios_placeholders}) AND (Pago = 1 OR DataPagamento IS NOT NULL)
+              AND (AnoReferencia < ? OR (AnoReferencia = ? AND MesReferencia <= ?))
+        """, (*usuarios_financeiro, ano_sel, ano_sel, mes_sel))
+        pagas_acumuladas = dinheiro(cursor.fetchone()[0])
+        saldo_bancario = resumo_planejamento['inicial']
+        saldo_fluxo = saldo_bancario
+        if (ano_sel, mes_sel) < (hoje.year, hoje.month):
+            caixa = ultimo_caixa(cursor, usuario_id, mes_sel, ano_sel)
+            saldo_fluxo = dinheiro(caixa.SaldoAtual) if caixa else ZERO
         carteiras = listar_carteiras_ativas(cursor, usuario_id)
         resumo_carteiras = obter_resumo_carteiras(cursor, usuario_id)
-
-        if resumo_carteiras['ativas'] > 0:
-            saldo_bancario = resumo_carteiras['saldo_total']
-
-            if mes_sel == mes_atual and ano_sel == ano_atual:
-                sincronizar_caixa_com_carteiras(cursor, usuario_id, mes_sel, ano_sel)
-
         cursor.execute(f"""
             SELECT L.*, C.Nome as CategoriaNome, C.CorHex,
                    W.Nome AS CarteiraNome, W.CorHex AS CarteiraCorHex,
@@ -2142,8 +1863,9 @@ def dashboard():
             usuario_id,
             mes_sel,
             ano_sel,
-            saldo_bancario,
+            saldo_fluxo,
             usuarios_ids=usuarios_financeiro,
+            hoje=hoje,
         )
 
         cursor.execute(f"""
@@ -2152,7 +1874,7 @@ def dashboard():
                 MesReferencia,
                 SUM(ISNULL(ValorReal, 0)) as TotalGasto
             FROM FIN_Lancamentos
-            WHERE UsuarioId IN ({usuarios_placeholders}) AND Pago = 1
+            WHERE UsuarioId IN ({usuarios_placeholders}) AND (Pago = 1 OR DataPagamento IS NOT NULL)
             GROUP BY AnoReferencia, MesReferencia
             ORDER BY AnoReferencia DESC, MesReferencia DESC
         """, tuple(usuarios_financeiro))
@@ -2170,7 +1892,7 @@ def dashboard():
                 C.CorHex
             FROM FIN_Lancamentos L
             JOIN FIN_Categorias C ON L.CategoriaId = C.CategoriaId
-            WHERE L.UsuarioId IN ({usuarios_placeholders}) AND L.MesReferencia = ? AND L.AnoReferencia = ? AND L.Pago = 1
+            WHERE L.UsuarioId IN ({usuarios_placeholders}) AND L.MesReferencia = ? AND L.AnoReferencia = ? AND (L.Pago = 1 OR L.DataPagamento IS NOT NULL)
             GROUP BY C.Nome, C.CorHex
             ORDER BY Total DESC
         """, tuple(usuarios_financeiro) + (mes_sel, ano_sel))
@@ -2198,7 +1920,7 @@ def dashboard():
     ranking_categorias = [
         {
             'Nome': item.Nome,
-            'Total': float(item.Total or 0),
+            'Total': dinheiro(item.Total),
             'CorHex': item.CorHex or '#6c757d',
         }
         for item in ranking_categorias
@@ -2206,10 +1928,10 @@ def dashboard():
 
     caixa_disponivel = saldo_bancario
     saldo_em_caixa_real = caixa_disponivel + rendas_a_receber
-    sobra_prevista = saldo_em_caixa_real - contas_pendentes_mes
+    sobra_prevista = fluxo_caixa['saldo_final']
 
     labels_grafico = [d['Nome'] for d in ranking_categorias]
-    valores_grafico = [d['Total'] for d in ranking_categorias]
+    valores_grafico = [float(d['Total']) for d in ranking_categorias]
     cores_grafico = [d['CorHex'] for d in ranking_categorias]
     ultimo_dia_mes = calendar.monthrange(ano_sel, mes_sel)[1]
     data_padrao_lancamento = date(
@@ -2244,6 +1966,8 @@ def dashboard():
                            saldo_bancario=saldo_bancario,
                            saldo_em_caixa=saldo_em_caixa_real,
                            fluxo_caixa=fluxo_caixa,
+                           resumo_planejamento=resumo_planejamento,
+                           hoje_financeiro=hoje,
                            resumo_assinaturas=resumo_assinaturas,
                            resumo_metas=resumo_metas,
                            carteiras=carteiras,
@@ -2254,56 +1978,55 @@ def dashboard():
                            categorias=categorias,
                            data_padrao_lancamento=data_padrao_lancamento)
 
+def selecionar_gasto(cursor, id, usuario_id):
+    bloquear_usuario(cursor, usuario_id)
+    cursor.execute("""
+        SELECT ValorEstimado, ValorReal, Pago, CarteiraId, MesReferencia, AnoReferencia, DataPagamento
+        FROM FIN_Lancamentos WITH (UPDLOCK, HOLDLOCK)
+        WHERE LancamentoId = ? AND UsuarioId = ?
+    """, (id, usuario_id))
+    return cursor.fetchone()
+
+
+def gravar_pagamento(cursor, id, usuario_id, gasto, valor, pago, carteira_id, data_form):
+    anterior = gasto_real(gasto)
+    dia = data_liquidacao(data_form, gasto.DataPagamento, gasto.Pago or gasto.DataPagamento) if pago or valor else None
+    carteira = carteira_liquidacao(cursor, usuario_id, carteira_id, gasto.CarteiraId, valor)
+    liquidar(cursor, usuario_id, gasto, -anterior, -valor, carteira, normalizar_data(gasto.DataPagamento), dia)
+    cursor.execute("""
+        UPDATE FIN_Lancamentos
+        SET Pago = ?, ValorReal = ?, CarteiraId = ?, DataPagamento = ?
+        WHERE LancamentoId = ? AND UsuarioId = ?
+    """, (int(pago), valor, carteira, dia, id, usuario_id))
+    return anterior - valor
+
+
 @financas_bp.route('/baixar-gasto/<int:id>', methods=['POST'])
 def baixar_gasto(id):
     usuario_id = usuario_atual_id()
+    dados = request.get_json(silent=True) or request.form
     destino = destino_local_ou('financas.dashboard')
-    dados = request.get_json(silent=True) or {}
-    carteira_id = request.form.get('carteira_id') or dados.get('carteira_id') or None
+    try:
+        with get_db_cursor() as cursor:
+            gasto = selecionar_gasto(cursor, id, usuario_id)
+            if not gasto:
+                raise ValueError('Lançamento não encontrado.')
+            if not gasto.Pago:
+                estimado, real = dinheiro(gasto.ValorEstimado), dinheiro(gasto.ValorReal)
+                valor = max(estimado, real) if gasto.DataPagamento else (real if real > ZERO else estimado)
+                gravar_pagamento(cursor, id, usuario_id, gasto, valor, True,
+                                  dados.get('carteira_id') or gasto.CarteiraId, dados.get('data_pagamento'))
+    except ValueError as exc:
+        if dados.get('next') or request.args.get('next'):
+            flash(str(exc), 'warning')
+            return redirect(destino)
+        return {"success": False, "message": str(exc)}, 400
 
-    with get_db_cursor() as cursor:
-        cursor.execute("""
-            SELECT ValorEstimado, ISNULL(ValorReal, 0) AS ValorReal, Pago, CarteiraId, MesReferencia, AnoReferencia
-            FROM FIN_Lancamentos
-            WHERE LancamentoId = ? AND UsuarioId = ?
-        """, (id, usuario_id))
-        gasto = cursor.fetchone()
-
-        if gasto:
-            valor_estimado = float(gasto.ValorEstimado or 0)
-            valor_real_atual = float(gasto.ValorReal or 0)
-            valor_para_baixa = valor_real_atual if valor_real_atual > 0 else valor_estimado
-            carteira_baixa = gasto.CarteiraId if gasto.Pago else carteira_id
-
-            resumo_carteiras = obter_resumo_carteiras(cursor, usuario_id)
-            if not gasto.Pago and valor_para_baixa > 0 and resumo_carteiras['ativas'] > 0:
-                if not carteira_ativa_existe(cursor, usuario_id, carteira_baixa):
-                    if request.form.get('next') or request.args.get('next'):
-                        flash('Selecione a carteira usada no pagamento.', 'warning')
-                        return redirect(destino)
-                    return {"success": False, "message": "Selecione a carteira usada no pagamento."}, 400
-            elif not carteira_ativa_existe(cursor, usuario_id, carteira_baixa):
-                carteira_baixa = None
-
-            cursor.execute("""
-                UPDATE FIN_Lancamentos
-                SET Pago = 1, ValorReal = ?, CarteiraId = ?
-                WHERE LancamentoId = ? AND UsuarioId = ?
-            """, (valor_para_baixa, carteira_baixa, id, usuario_id))
-
-            if not gasto.Pago and valor_para_baixa > 0:
-                movimentar_carteira(cursor, usuario_id, carteira_baixa, -valor_para_baixa)
-                ajustar_caixa(cursor, usuario_id, gasto.MesReferencia, gasto.AnoReferencia, -valor_para_baixa)
-
-            if request.form.get('next') or request.args.get('next'):
-                flash('Lancamento baixado com sucesso.', 'success')
-                return redirect(destino)
-            return {"success": True}, 200
-
-    if request.form.get('next') or request.args.get('next'):
-        flash('Lancamento nao encontrado.', 'warning')
+    if dados.get('next') or request.args.get('next'):
+        flash('Lançamento baixado com sucesso.', 'success')
         return redirect(destino)
-    return {"success": False}, 400
+    return {"success": True}, 200
+
 
 @financas_bp.route('/atualizar-valor-estimado/<int:id>', methods=['POST'])
 def atualizar_valor_estimado(id):
@@ -2312,11 +2035,12 @@ def atualizar_valor_estimado(id):
     valor_bruto = dados.get('valor', '0')
 
     try:
-        valor_float = parse_money(valor_bruto)
-        if valor_float < 0:
+        valor_estimado = ler_valor(valor_bruto)
+        if valor_estimado < 0:
             return {"success": False, "message": "Informe um valor estimado maior ou igual a zero."}, 400
 
         with get_db_cursor() as cursor:
+            bloquear_usuario(cursor, usuario_id)
             cursor.execute("""
                 SELECT Pago
                 FROM FIN_Lancamentos
@@ -2334,7 +2058,7 @@ def atualizar_valor_estimado(id):
                 UPDATE FIN_Lancamentos
                 SET ValorEstimado = ?
                 WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0
-            """, (valor_float, id, usuario_id))
+            """, (valor_estimado, id, usuario_id))
 
         return {"success": True}, 200
     except ValueError:
@@ -2344,56 +2068,24 @@ def atualizar_valor_estimado(id):
 def atualizar_valor_real(id):
     usuario_id = usuario_atual_id()
     dados = request.get_json() or {}
-    valor_bruto = dados.get('valor', '0')
-    carteira_id = dados.get('carteira_id')
-
     try:
-        valor_float = parse_money(valor_bruto)
-        if valor_float < 0:
-            return {"success": False, "message": "Informe um valor real maior ou igual a zero."}, 400
-
+        valor = ler_valor(dados.get('valor'))
+        if valor < ZERO:
+            raise ValueError('Informe um valor real maior ou igual a zero.')
         with get_db_cursor() as cursor:
-            cursor.execute("""
-                SELECT ISNULL(ValorReal, 0) AS ValorReal, Pago, CarteiraId, MesReferencia, AnoReferencia
-                FROM FIN_Lancamentos
-                WHERE LancamentoId = ? AND UsuarioId = ?
-            """, (id, usuario_id))
-            gasto = cursor.fetchone()
-
+            gasto = selecionar_gasto(cursor, id, usuario_id)
             if not gasto:
-                return {"success": False, "message": "Lançamento não encontrado"}, 404
-
-            valor_real_anterior = float(gasto.ValorReal or 0) if gasto.Pago else 0.0
-            pago = 1 if valor_float > 0 else 0
-            diferenca_caixa = valor_real_anterior - valor_float
-            carteira_anterior = gasto.CarteiraId
-            carteira_nova = carteira_id if carteira_id is not None else carteira_anterior
-
-            if carteira_nova and not carteira_ativa_existe(cursor, usuario_id, carteira_nova):
-                return {"success": False, "message": "Carteira invalida."}, 400
-
-            if not pago:
-                carteira_nova = None
-
-            cursor.execute("""
-                UPDATE FIN_Lancamentos
-                SET ValorReal = ?, Pago = ?, CarteiraId = ?
-                WHERE LancamentoId = ? AND UsuarioId = ?
-            """, (valor_float, pago, carteira_nova, id, usuario_id))
-
-            if carteira_anterior == carteira_nova:
-                movimentar_carteira(cursor, usuario_id, carteira_nova, diferenca_caixa)
-            else:
-                movimentar_carteira(cursor, usuario_id, carteira_anterior, valor_real_anterior)
-                movimentar_carteira(cursor, usuario_id, carteira_nova, -valor_float)
-
-            # Ao informar o valor real no dashboard, abate o gasto do caixa.
-            # Se o valor for editado depois, movimenta apenas a diferença para evitar duplicidade.
-            ajustar_caixa(cursor, usuario_id, gasto.MesReferencia, gasto.AnoReferencia, diferenca_caixa)
-
-        return {"success": True, "delta_caixa": diferenca_caixa}, 200
-    except ValueError:
-        return {"success": False, "message": "Valor inválido"}, 400
+                return {"success": False, "message": "Lançamento não encontrado."}, 404
+            parcial = str(dados.get('parcial', '')).lower() in {'1', 'true', 'sim'}
+            if parcial and not ZERO < valor < dinheiro(gasto.ValorEstimado):
+                raise ValueError('O pagamento parcial deve ser menor que o valor estimado.')
+            delta = gravar_pagamento(
+                cursor, id, usuario_id, gasto, valor, valor > ZERO and not parcial,
+                dados.get('carteira_id', gasto.CarteiraId), dados.get('data_pagamento'),
+            )
+    except ValueError as exc:
+        return {"success": False, "message": str(exc)}, 400
+    return {"success": True, "delta_caixa": float(delta)}, 200
 
 
 @financas_bp.route('/editar-gasto/<int:id>', methods=['POST'])
@@ -2405,6 +2097,7 @@ def editar_gasto(id):
     categoria_id = dados.get('categoria_id')
     data_vencimento_bruta = dados.get('data_vencimento')
     pago = str(dados.get('pago', '')).lower() in {'1', 'true', 'on', 'sim', 'pago'}
+    parcial = str(dados.get('pago', '')).lower() == 'parcial'
     recorrente = str(dados.get('recorrente', '')).lower() in {'1', 'true', 'on', 'sim'}
     carteira_id = dados.get('carteira_id') or None
     recorrencia_data_fim_bruta = dados.get('recorrencia_data_fim') if recorrente else None
@@ -2436,16 +2129,15 @@ def editar_gasto(id):
 
     try:
         valor_estimado = parse_money_strict(dados.get('valor_estimado'))
-        valor_real = parse_money_strict(dados.get('valor_real')) if pago else 0.0
+        valor_real = parse_money_strict(dados.get('valor_real')) if pago or parcial else ZERO
     except (TypeError, ValueError):
-        return {"success": False, "message": "Informe valores validos."}, 400
-
-    if not isfinite(valor_estimado) or not isfinite(valor_real):
         return {"success": False, "message": "Informe valores validos."}, 400
 
     if valor_estimado < 0:
         return {"success": False, "message": "O valor estimado nao pode ser negativo."}, 400
 
+    if parcial and not ZERO < valor_real < valor_estimado:
+        return {"success": False, "message": "O pagamento parcial deve ser menor que o valor estimado."}, 400
     if valor_real < 0:
         return {"success": False, "message": "O valor real nao pode ser negativo."}, 400
 
@@ -2474,17 +2166,17 @@ def editar_gasto(id):
             return {"success": False, "message": "Carteira invalida."}, 400
 
     with get_db_cursor() as cursor:
-        garantir_schema_parcelas_lancamentos(cursor)
+        bloquear_usuario(cursor, usuario_id)
 
         cursor.execute("""
             SELECT ISNULL(L.ValorReal, 0) AS ValorReal, L.Pago, L.CarteiraId,
-                   L.MesReferencia, L.AnoReferencia, L.ParcelaNumero, L.ParcelaTotal,
+                   L.MesReferencia, L.AnoReferencia, L.ParcelaNumero, L.ParcelaTotal, L.DataPagamento,
                    ISNULL(L.LancamentoRecorrenteId, (
                        SELECT TOP 1 O.LancamentoRecorrenteId
                        FROM FIN_LancamentoRecorrenteOcorrencias O
                        WHERE O.LancamentoId = L.LancamentoId AND O.UsuarioId = L.UsuarioId
                    )) AS LancamentoRecorrenteId
-            FROM FIN_Lancamentos L
+            FROM FIN_Lancamentos L WITH (UPDLOCK, HOLDLOCK)
             WHERE L.LancamentoId = ? AND L.UsuarioId = ?
         """, (id, usuario_id))
         gasto = cursor.fetchone()
@@ -2500,20 +2192,14 @@ def editar_gasto(id):
         if not cursor.fetchone():
             return {"success": False, "message": "Selecione uma categoria valida."}, 400
 
-        resumo_carteiras = obter_resumo_carteiras(cursor, usuario_id)
-        if pago and valor_real > 0 and resumo_carteiras['ativas'] > 0:
-            if not carteira_ativa_existe(cursor, usuario_id, carteira_id):
-                return {"success": False, "message": "Selecione uma carteira valida para o pagamento."}, 400
-        elif not carteira_ativa_existe(cursor, usuario_id, carteira_id):
-            carteira_id = None
+        try:
+            gravar_pagamento(cursor, id, usuario_id, gasto, valor_real, pago, carteira_id,
+                              dados.get('data_pagamento'))
+        except ValueError as exc:
+            return {"success": False, "message": str(exc)}, 400
 
-        mes_referencia = data_vencimento.month
-        ano_referencia = data_vencimento.year
-
-        valor_real_anterior = float(gasto.ValorReal or 0) if gasto.Pago else 0.0
-        carteira_anterior = gasto.CarteiraId if gasto.Pago else None
-        valor_real_novo = valor_real if pago else 0.0
-        carteira_nova = carteira_id if pago else None
+        # Vencimento pode mudar sem deslocar a competência da obrigação.
+        mes_referencia, ano_referencia = gasto.MesReferencia, gasto.AnoReferencia
 
         if gasto.LancamentoRecorrenteId and not recorrente:
             parcela_numero = gasto.ParcelaNumero
@@ -2524,12 +2210,9 @@ def editar_gasto(id):
             SET CategoriaId = ?,
                 Descricao = ?,
                 ValorEstimado = ?,
-                ValorReal = ?,
                 DataVencimento = ?,
                 MesReferencia = ?,
                 AnoReferencia = ?,
-                Pago = ?,
-                CarteiraId = ?,
                 ParcelaNumero = ?,
                 ParcelaTotal = ?
             WHERE LancamentoId = ? AND UsuarioId = ?
@@ -2537,25 +2220,14 @@ def editar_gasto(id):
             categoria_id,
             descricao,
             valor_estimado,
-            valor_real_novo,
             data_vencimento,
             mes_referencia,
             ano_referencia,
-            1 if pago else 0,
-            carteira_nova,
             parcela_numero,
             parcela_total,
             id,
             usuario_id,
         ))
-
-        if gasto.Pago and valor_real_anterior > 0:
-            movimentar_carteira(cursor, usuario_id, carteira_anterior, valor_real_anterior)
-            ajustar_caixa(cursor, usuario_id, gasto.MesReferencia, gasto.AnoReferencia, valor_real_anterior)
-
-        if pago and valor_real_novo > 0:
-            movimentar_carteira(cursor, usuario_id, carteira_nova, -valor_real_novo)
-            ajustar_caixa(cursor, usuario_id, mes_referencia, ano_referencia, -valor_real_novo)
 
         if gasto.LancamentoRecorrenteId and 'recorrente' in dados and not recorrente:
             encerrar_replicacao_lancamento(
@@ -2603,18 +2275,19 @@ def gerenciar_rendas():
             request.form.get('intervalo_recorrente')
         )
 
-        # Converte string vazia ou inválida para 0.0 e evita erro de conversão no SQL Server.
-        valor_previsto = parse_money(v_previsto)
-        valor_real = parse_money(v_real)
-
-        data_receb = request.form.get('data_recebimento')
         try:
-            dt = datetime.strptime(data_receb, '%Y-%m-%d')
-        except (TypeError, ValueError):
-            flash('Informe uma data de recebimento valida.', 'danger')
+            valor_previsto = ler_valor(v_previsto or '0')
+            valor_real = ler_valor(v_real or '0')
+            if min(valor_previsto, valor_real) < ZERO:
+                raise ValueError('Informe valores maiores ou iguais a zero.')
+            dt = date.fromisoformat(data_receb or '')
+            efetiva = data_efetiva(request.form.get('data_recebimento_efetivo')) if valor_real else None
+        except ValueError:
+            flash('Confira as datas e os valores do recebimento.', 'danger')
             return redirect(url_for('financas.gerenciar_rendas', mes=mes, ano=ano))
 
         with get_db_cursor() as cursor:
+            bloquear_usuario(cursor, usuario_id)
             if categoria_renda_id:
                 cursor.execute("""
                     SELECT CategoriaRendaId
@@ -2639,6 +2312,7 @@ def gerenciar_rendas():
                     INSERT INTO FIN_RendasRecorrentes
                     (UsuarioId, CategoriaRendaId, CarteiraId, Descricao, ValorPrevisto,
                      DiaRecebimento, Periodicidade, IntervaloMeses, DataInicio, DataFim, Ativa)
+                    OUTPUT INSERTED.RendaRecorrenteId
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1)
                 """, (
                     usuario_id,
@@ -2649,16 +2323,16 @@ def gerenciar_rendas():
                     dt.day,
                     periodicidade_recorrente,
                     intervalo_recorrente,
-                    dt.date(),
+                    dt,
                 ))
-                cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
                 renda_recorrente_id = int(cursor.fetchone()[0])
 
             cursor.execute("""
                 INSERT INTO FIN_Rendas
                 (UsuarioId, CategoriaRendaId, CarteiraId, RendaRecorrenteId, Descricao,
-                 ValorPrevisto, ValorReal, DataRecebimento, MesReferencia, AnoReferencia)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ValorPrevisto, ValorReal, DataRecebimento, MesReferencia, AnoReferencia, DataRecebimentoEfetivo)
+                OUTPUT INSERTED.RendaId
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 usuario_id,
                 categoria_renda_id,
@@ -2670,8 +2344,8 @@ def gerenciar_rendas():
                 data_receb,
                 dt.month,
                 dt.year,
+                efetiva,
             ))
-            cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
             renda_id = int(cursor.fetchone()[0])
 
             if renda_recorrente_id:
@@ -2682,9 +2356,11 @@ def gerenciar_rendas():
                 """, (usuario_id, renda_recorrente_id, renda_id, dt.month, dt.year))
 
             if valor_real > 0:
-                if carteira_id:
-                    movimentar_carteira(cursor, usuario_id, carteira_id, valor_real)
-                ajustar_caixa(cursor, usuario_id, dt.month, dt.year, valor_real)
+                aplicar_liquidacao(
+                    cursor, usuario_id, (ZERO, None, (dt.month, dt.year)),
+                    (valor_real, int(carteira_id) if carteira_id else None, (efetiva.month, efetiva.year)),
+                    hoje_financeiro(), movimentar_carteira, ajustar_caixa,
+                )
 
         flash('Renda recorrente criada com sucesso!' if recorrente else 'Renda registrada com sucesso!', 'success')
         return redirect(url_for('financas.gerenciar_rendas', mes=dt.month, ano=dt.year))
@@ -2728,13 +2404,15 @@ def gerenciar_rendas():
             WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
         """, (usuario_id, mes, ano))
         res_caixa = cursor.fetchone()
-        saldo_atual = float(res_caixa[0]) if res_caixa and res_caixa[0] else 0.0
+        saldo_atual = dinheiro(res_caixa[0]) if res_caixa else ZERO
+        if (ano, mes) == (hoje.year, hoje.month):
+            saldo_atual = saldo_disponivel(cursor, [usuario_id], hoje.date())
 
     rendas = []
     for renda in rendas_rows:
         valor_previsto = float(renda.ValorPrevisto or 0)
         valor_real = float(renda.ValorReal or 0)
-        valor_a_receber = max(valor_previsto - valor_real, 0)
+        valor_a_receber = restante_renda(renda.ValorPrevisto, renda.ValorReal, renda.DataRecebimentoEfetivo)
         rendas.append({
             'RendaId': renda.RendaId,
             'RendaRecorrenteId': renda.RendaRecorrenteId,
@@ -2753,7 +2431,9 @@ def gerenciar_rendas():
             'ValorPrevisto': valor_previsto,
             'ValorReal': valor_real,
             'ValorAReceber': valor_a_receber,
-            'Recebida': valor_a_receber == 0 and valor_previsto > 0,
+            'DataRecebimento': normalizar_data(renda.DataRecebimento),
+            'DataRecebimentoEfetivo': normalizar_data(renda.DataRecebimentoEfetivo),
+            'Recebida': valor_a_receber == 0 and valor_real > 0,
         })
 
     return render_template(
@@ -2767,110 +2447,91 @@ def gerenciar_rendas():
         mes=mes,
         ano=ano,
         saldo_atual=saldo_atual,
+        hoje_financeiro=hoje.date(),
     )
+
+def selecionar_renda(cursor, id, usuario_id):
+    bloquear_usuario(cursor, usuario_id)
+    cursor.execute("""
+        SELECT ValorPrevisto, ValorReal, CarteiraId, MesReferencia, AnoReferencia, DataRecebimentoEfetivo
+        FROM FIN_Rendas WITH (UPDLOCK, HOLDLOCK)
+        WHERE RendaId = ? AND UsuarioId = ?
+    """, (id, usuario_id))
+    return cursor.fetchone()
+
+
+def gravar_recebimento(cursor, id, usuario_id, renda, valor, carteira_id, data_form):
+    anterior = dinheiro(renda.ValorReal)
+    dia = data_liquidacao(data_form, renda.DataRecebimentoEfetivo, anterior > ZERO) if valor else None
+    carteira = carteira_liquidacao(cursor, usuario_id, carteira_id, renda.CarteiraId, valor)
+    liquidar(cursor, usuario_id, renda, anterior, valor, carteira,
+             normalizar_data(renda.DataRecebimentoEfetivo), dia)
+    cursor.execute("""
+        UPDATE FIN_Rendas SET ValorReal = ?, CarteiraId = ?, DataRecebimentoEfetivo = ?
+        WHERE RendaId = ? AND UsuarioId = ?
+    """, (valor, carteira, dia, id, usuario_id))
+
 
 @financas_bp.route('/deletar-renda/<int:id>', methods=['POST'])
 def deletar_renda(id):
     usuario_id = usuario_atual_id()
     with get_db_cursor() as cursor:
+        renda = selecionar_renda(cursor, id, usuario_id)
+        if not renda:
+            return {"success": False, "message": "Renda não encontrada."}, 404
+        gravar_recebimento(cursor, id, usuario_id, renda, ZERO, None, None)
         cursor.execute("""
-            SELECT ISNULL(ValorReal, 0) AS ValorReal, CarteiraId, MesReferencia, AnoReferencia
-            FROM FIN_Rendas
-            WHERE RendaId = ? AND UsuarioId = ?
-        """, (id, usuario_id))
-        renda = cursor.fetchone()
-
-        if renda and float(renda.ValorReal or 0) > 0:
-            valor_real = float(renda.ValorReal or 0)
-            movimentar_carteira(cursor, usuario_id, renda.CarteiraId, -valor_real)
-            ajustar_caixa(cursor, usuario_id, renda.MesReferencia, renda.AnoReferencia, -valor_real)
-
-        cursor.execute("""
-            DELETE FROM FIN_RendaRecorrenteOcorrencias
+            UPDATE FIN_RendaRecorrenteOcorrencias SET Ignorado = 1, RendaId = NULL
             WHERE RendaId = ? AND UsuarioId = ?
         """, (id, usuario_id))
         cursor.execute("DELETE FROM FIN_Rendas WHERE RendaId = ? AND UsuarioId = ?", (id, usuario_id))
     return {"success": True}, 200
 
+
 @financas_bp.route('/editar-renda/<int:id>', methods=['POST'])
 def editar_renda(id):
     usuario_id = usuario_atual_id()
     dados = request.get_json() or {}
-
-    # Tratamento para garantir que o SQL receba o tipo correto
     try:
-        desc = dados.get('descricao')
-        categoria_renda_id = dados.get('categoria_renda_id') or None
-        carteira_id = dados.get('carteira_id') or None
-        v_prev = parse_money(dados.get('valor_previsto'))
-        v_real = parse_money(dados.get('valor_real'))
-
+        previsto = ler_valor(dados.get('valor_previsto'))
+        real = ler_valor(dados.get('valor_real'))
+        if min(previsto, real) < ZERO:
+            raise ValueError('Informe valores maiores ou iguais a zero.')
+        planejada = date.fromisoformat(dados['data_recebimento']) if dados.get('data_recebimento') else None
+        categoria = dados.get('categoria_renda_id') or None
         with get_db_cursor() as cursor:
-            if categoria_renda_id:
+            renda = selecionar_renda(cursor, id, usuario_id)
+            if not renda:
+                return {"success": False, "message": "Renda não encontrada."}, 404
+            if categoria:
                 cursor.execute("""
-                    SELECT CategoriaRendaId
-                    FROM FIN_RendaCategorias
+                    SELECT CategoriaRendaId FROM FIN_RendaCategorias
                     WHERE CategoriaRendaId = ? AND UsuarioId = ?
-                """, (categoria_renda_id, usuario_id))
+                """, (categoria, usuario_id))
                 if not cursor.fetchone():
-                    return {"success": False, "message": "Categoria de renda invalida."}, 400
-
-            cursor.execute("""
-                SELECT ISNULL(ValorReal, 0) AS ValorReal, CarteiraId, MesReferencia, AnoReferencia
-                FROM FIN_Rendas
-                WHERE RendaId = ? AND UsuarioId = ?
-            """, (id, usuario_id))
-            renda_atual = cursor.fetchone()
-            if not renda_atual:
-                return {"success": False, "message": "Renda nao encontrada."}, 404
-
-            resumo_carteiras = obter_resumo_carteiras(cursor, usuario_id)
-            if v_real > 0 and resumo_carteiras['ativas'] > 0:
-                if not carteira_ativa_existe(cursor, usuario_id, carteira_id):
-                    return {"success": False, "message": "Selecione uma carteira valida."}, 400
-            elif not carteira_ativa_existe(cursor, usuario_id, carteira_id):
-                carteira_id = None
-
-            valor_real_anterior = float(renda_atual.ValorReal or 0)
-            carteira_anterior = renda_atual.CarteiraId
-            diferenca_caixa = v_real - valor_real_anterior
-
-            if carteira_anterior == carteira_id:
-                movimentar_carteira(cursor, usuario_id, carteira_id, diferenca_caixa)
-            else:
-                movimentar_carteira(cursor, usuario_id, carteira_anterior, -valor_real_anterior)
-                movimentar_carteira(cursor, usuario_id, carteira_id, v_real)
-
+                    raise ValueError('Categoria de renda inválida.')
+            gravar_recebimento(cursor, id, usuario_id, renda, real, dados.get('carteira_id'),
+                                 dados.get('data_recebimento_efetivo'))
             cursor.execute("""
                 UPDATE FIN_Rendas
-                SET CategoriaRendaId = ?, CarteiraId = ?, Descricao = ?, ValorPrevisto = ?, ValorReal = ?
+                SET CategoriaRendaId = ?, Descricao = ?, ValorPrevisto = ?,
+                    DataRecebimento = COALESCE(?, DataRecebimento)
                 WHERE RendaId = ? AND UsuarioId = ?
-            """, (categoria_renda_id, carteira_id, desc, v_prev, v_real, id, usuario_id))
+            """, (categoria, dados.get('descricao'), previsto, planejada, id, usuario_id))
+    except ValueError as exc:
+        return {"success": False, "message": str(exc)}, 400
+    return {"success": True}, 200
 
-            ajustar_caixa(cursor, usuario_id, renda_atual.MesReferencia, renda_atual.AnoReferencia, diferenca_caixa)
-        return {"success": True}, 200
-    except Exception as e:
-        return {"success": False, "message": str(e)}, 400
 
 @financas_bp.route('/deletar-gasto/<int:id>', methods=['POST'])
 def deletar_gasto(id):
     usuario_id = usuario_atual_id()
 
     with get_db_cursor() as cursor:
-        cursor.execute("""
-            SELECT ISNULL(ValorReal, 0) AS ValorReal, Pago, CarteiraId, MesReferencia, AnoReferencia
-            FROM FIN_Lancamentos
-            WHERE LancamentoId = ? AND UsuarioId = ?
-        """, (id, usuario_id))
-        gasto = cursor.fetchone()
-
+        gasto = selecionar_gasto(cursor, id, usuario_id)
         if not gasto:
-            return {"success": False, "message": "Lancamento nao encontrado."}, 404
-
-        if gasto and gasto.Pago and float(gasto.ValorReal or 0) > 0:
-            valor_real = float(gasto.ValorReal or 0)
-            movimentar_carteira(cursor, usuario_id, gasto.CarteiraId, valor_real)
-            ajustar_caixa(cursor, usuario_id, gasto.MesReferencia, gasto.AnoReferencia, valor_real)
+            return {"success": False, "message": "Lançamento não encontrado."}, 404
+        gravar_pagamento(cursor, id, usuario_id, gasto, ZERO, False, None, None)
 
         ignorar_sincronizacao_assinatura_lancamento(cursor, usuario_id, id)
         ignorar_sincronizacao_lancamento_recorrente(cursor, usuario_id, id)
@@ -2892,16 +2553,8 @@ def atualizar_saldo():
     ano_sel = request.args.get('ano', hoje.year, type=int)
 
     with get_db_cursor() as cursor:
-        cursor.execute("""
-            UPDATE FIN_Caixa
-            SET SaldoAtual = ?, DataAtualizacao = GETDATE()
-            WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
-        """, (novo_saldo, usuario_id, mes_sel, ano_sel))
-        if cursor.rowcount == 0:
-            cursor.execute("""
-                INSERT INTO FIN_Caixa (UsuarioId, MesReferencia, AnoReferencia, SaldoAtual, DataAtualizacao)
-                VALUES (?, ?, ?, ?, GETDATE())
-            """, (usuario_id, mes_sel, ano_sel, novo_saldo))
+        bloquear_usuario(cursor, usuario_id)
+        definir_caixa(cursor, usuario_id, mes_sel, ano_sel, novo_saldo)
 
     flash('Saldo em conta atualizado com sucesso!', 'success')
 
@@ -2910,93 +2563,34 @@ def atualizar_saldo():
 
 @financas_bp.route('/receber-renda/<int:id>', methods=['POST'])
 def receber_renda(id):
-    usuario_id = usuario_atual_id()
-    hoje = datetime.now(ZoneInfo('America/Sao_Paulo'))
-    mes_ref = hoje.month
-    ano_ref = hoje.year
-    carteira_id = request.form.get('carteira_id') or None
+    return alterar_status_renda(id, receber=True)
 
-    with get_db_cursor() as cursor:
-        cursor.execute("""
-            SELECT ValorPrevisto, ISNULL(ValorReal, 0) AS ValorReal, MesReferencia, AnoReferencia
-            FROM FIN_Rendas
-            WHERE RendaId = ? AND UsuarioId = ?
-        """, (id, usuario_id))
-        renda = cursor.fetchone()
-
-        if renda:
-            valor_previsto = float(renda.ValorPrevisto or 0)
-            valor_real_atual = float(renda.ValorReal or 0)
-            valor_a_creditar = valor_previsto if valor_real_atual <= 0 else 0
-            mes_ref = renda.MesReferencia
-            ano_ref = renda.AnoReferencia
-            resumo_carteiras = obter_resumo_carteiras(cursor, usuario_id)
-
-            if valor_a_creditar > 0 and resumo_carteiras['ativas'] > 0:
-                if not carteira_ativa_existe(cursor, usuario_id, carteira_id):
-                    flash('Selecione a carteira onde a renda caiu.', 'warning')
-                    return redirect(url_for('financas.gerenciar_rendas', mes=mes_ref, ano=ano_ref))
-            elif not carteira_ativa_existe(cursor, usuario_id, carteira_id):
-                carteira_id = None
-
-            cursor.execute("""
-                UPDATE FIN_Rendas
-                SET ValorReal = ValorPrevisto, CarteiraId = ?
-                WHERE RendaId = ? AND UsuarioId = ?
-            """, (carteira_id, id, usuario_id))
-
-            if valor_a_creditar > 0:
-                movimentar_carteira(cursor, usuario_id, carteira_id, valor_a_creditar)
-                cursor.execute("""
-                    UPDATE FIN_Caixa
-                    SET SaldoAtual = ISNULL(SaldoAtual, 0) + ?, DataAtualizacao = GETDATE()
-                    WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
-                """, (valor_a_creditar, usuario_id, mes_ref, ano_ref))
-                if cursor.rowcount == 0:
-                    cursor.execute("""
-                        INSERT INTO FIN_Caixa (UsuarioId, MesReferencia, AnoReferencia, SaldoAtual, DataAtualizacao)
-                        VALUES (?, ?, ?, ?, GETDATE())
-                    """, (usuario_id, mes_ref, ano_ref, valor_a_creditar))
-
-    flash('Renda marcada como recebida!', 'success')
-    return redirect(url_for('financas.gerenciar_rendas', mes=mes_ref, ano=ano_ref))
 
 @financas_bp.route('/reabrir-renda/<int:id>', methods=['POST'])
 def reabrir_renda(id):
+    return alterar_status_renda(id, receber=False)
+
+
+def alterar_status_renda(id, receber):
     usuario_id = usuario_atual_id()
-    hoje = datetime.now(ZoneInfo('America/Sao_Paulo'))
-    mes_ref = hoje.month
-    ano_ref = hoje.year
+    mes, ano = periodo_atual()
+    try:
+        with get_db_cursor() as cursor:
+            renda = selecionar_renda(cursor, id, usuario_id)
+            if not renda:
+                raise ValueError('Renda não encontrada.')
+            mes, ano = renda.MesReferencia, renda.AnoReferencia
+            if not receber:
+                gravar_recebimento(cursor, id, usuario_id, renda, ZERO, None, None)
+            elif restante_renda(renda.ValorPrevisto, renda.ValorReal, renda.DataRecebimentoEfetivo):
+                gravar_recebimento(cursor, id, usuario_id, renda, dinheiro(renda.ValorPrevisto),
+                                     request.form.get('carteira_id') or renda.CarteiraId,
+                                     request.form.get('data_recebimento_efetivo'))
+        flash('Renda marcada como recebida.' if receber else 'Renda reaberta como pendente.', 'success')
+    except ValueError as exc:
+        flash(str(exc), 'warning')
+    return redirect(url_for('financas.gerenciar_rendas', mes=mes, ano=ano))
 
-    with get_db_cursor() as cursor:
-        cursor.execute("""
-            SELECT ValorPrevisto, ISNULL(ValorReal, 0) AS ValorReal, CarteiraId, MesReferencia, AnoReferencia
-            FROM FIN_Rendas
-            WHERE RendaId = ? AND UsuarioId = ?
-        """, (id, usuario_id))
-        renda = cursor.fetchone()
-
-        if renda:
-            valor_a_estornar = float(renda.ValorPrevisto or 0) if float(renda.ValorReal or 0) > 0 else 0
-            mes_ref = renda.MesReferencia
-            ano_ref = renda.AnoReferencia
-
-            cursor.execute("""
-                UPDATE FIN_Rendas
-                SET ValorReal = 0, CarteiraId = NULL
-                WHERE RendaId = ? AND UsuarioId = ?
-            """, (id, usuario_id))
-
-            if valor_a_estornar > 0:
-                movimentar_carteira(cursor, usuario_id, renda.CarteiraId, -valor_a_estornar)
-                cursor.execute("""
-                    UPDATE FIN_Caixa
-                    SET SaldoAtual = ISNULL(SaldoAtual, 0) - ?, DataAtualizacao = GETDATE()
-                    WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
-                """, (valor_a_estornar, usuario_id, mes_ref, ano_ref))
-
-    flash('Renda reaberta como pendente.', 'info')
-    return redirect(url_for('financas.gerenciar_rendas', mes=mes_ref, ano=ano_ref))
 
 @financas_bp.route('/clonar-mes-anterior', methods=['POST'])
 def clonar_mes_anterior():
@@ -3019,9 +2613,13 @@ def clonar_mes_anterior():
             WHERE L.UsuarioId = ? AND L.MesReferencia = ? AND L.AnoReferencia = ?
               AND L.LancamentoRecorrenteId IS NULL
               AND O.OcorrenciaId IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM FIN_AssinaturaLancamentos A
+                  WHERE A.UsuarioId = L.UsuarioId AND A.LancamentoId = L.LancamentoId
+              )
             ORDER BY L.DataVencimento, L.LancamentoId
         """, (usuario_id, mes_origem, ano_origem))
-        
+
         lancamentos_antigos = cursor.fetchall()
 
         if not lancamentos_antigos:
@@ -3087,6 +2685,7 @@ def importar_abril():
     ]
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
         for cat_nome, descricao, valor in planilha:
 
             cursor.execute("SELECT CategoriaId FROM FIN_Categorias WHERE Nome = ? AND UsuarioId = ?", (cat_nome, usuario_id))
@@ -3095,8 +2694,10 @@ def importar_abril():
             if resultado_cat:
                 cat_id = resultado_cat[0]
             else:
-                cursor.execute("INSERT INTO FIN_Categorias (UsuarioId, Nome, CorHex) VALUES (?, ?, '#808080')", (usuario_id, cat_nome))
-                cursor.execute("SELECT @@IDENTITY")
+                cursor.execute("""
+                    INSERT INTO FIN_Categorias (UsuarioId, Nome, CorHex)
+                    OUTPUT INSERTED.CategoriaId VALUES (?, ?, '#808080')
+                """, (usuario_id, cat_nome))
                 cat_id = int(cursor.fetchone()[0])
 
             cursor.execute("""
@@ -3109,8 +2710,8 @@ def importar_abril():
                 cursor.execute("""
                     UPDATE FIN_Lancamentos
                     SET ValorEstimado = ?, ValorReal = ?, CategoriaId = ?, Pago = 1
-                    WHERE LancamentoId = ?
-                """, (valor, valor, cat_id, resultado_lanc[0]))
+                    WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0 AND DataPagamento IS NULL
+                """, (valor, valor, cat_id, resultado_lanc[0], usuario_id))
             else:
                 cursor.execute("""
                     INSERT INTO FIN_Lancamentos

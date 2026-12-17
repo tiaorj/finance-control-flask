@@ -12,6 +12,8 @@
         data-valor-estimado="{{ (l.ValorEstimado or 0) | formato_real }}"
         data-valor-real="{{ (l.ValorReal or 0) | formato_real }}"
         data-pago="{{ 1 if l.Pago else 0 }}"
+        data-data-pagamento="{{ l.DataPagamento.strftime('%Y-%m-%d') if l.DataPagamento else '' }}"
+        data-parcial="{{ 1 if l.DataPagamento and not l.Pago else 0 }}"
         data-carteira-id="{{ l.CarteiraId or '' }}"
         data-recorrente-id="{{ l.LancamentoRecorrenteId or '' }}"
         data-recorrente-ativa="{{ 1 if l.RecorrenciaAtiva else 0 }}"
@@ -32,9 +34,29 @@
             </span>
         </div>
     {% endif %}
+{% elif l.DataPagamento %}
+    <span class="badge rounded-pill text-bg-warning">Parcial</span>
 {% else %}
     <span class="lancamento-status-pill fw-bold bg-warning-subtle text-warning-emphasis rounded-pill px-2 py-1"><i class="bi bi-clock-history"></i>Pendente</span>
 {% endif %}
+{% if l.DataPagamento %}<div class="small text-muted">{{ l.DataPagamento.strftime('%d/%m/%Y') }}</div>{% endif %}
+{% endmacro %}
+
+{% macro campos_baixa_rapida(l, chave) %}
+    <input type="date" id="input-data-{{ chave }}" class="form-control form-control-sm mt-1" aria-label="Data efetiva do pagamento"
+           value="{{ l.DataPagamento.isoformat() if l.DataPagamento else (hoje_financeiro.isoformat() if not l.Pago else '') }}"
+           max="{{ hoje_financeiro.isoformat() }}">
+    {% if carteiras %}
+        <select id="input-carteira-{{ chave }}" class="form-select form-select-sm mt-1" aria-label="Carteira do pagamento">
+            <option value="">Selecione a carteira</option>
+            {% if l.CarteiraId and l.CarteiraId not in carteiras|map(attribute='CarteiraId')|list %}
+                <option selected value="{{ l.CarteiraId }}">{{ l.CarteiraNome }}</option>
+            {% endif %}
+            {% for carteira in carteiras %}
+                <option value="{{ carteira.CarteiraId }}" {% if carteira.CarteiraId == l.CarteiraId %}selected{% endif %}>{{ carteira.Nome }}</option>
+            {% endfor %}
+        </select>
+    {% endif %}
 {% endmacro %}
 
 {% block content %}
@@ -420,6 +442,15 @@
             </div>
         </div>
 
+        <section class="finance-card bg-white p-3 my-3 d-flex flex-wrap gap-3 justify-content-between align-items-center">
+            <div>
+                <h2 class="h6 mb-1">Planejamento nos próximos 30 dias</h2>
+                <span>Menor saldo <strong class="{{ 'text-danger' if resumo_planejamento.minimo < 0 else '' }}">{{ dinheiro(resumo_planejamento.minimo) }}</strong></span>
+                <span class="ms-2">Disponível para gastar <strong>{{ dinheiro(resumo_planejamento.disponivel) }}</strong></span>
+            </div>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('financas.planejamento', visao=visao_financeira) }}">Abrir planejamento</a>
+        </section>
+
         {% if modo_familia %}
         <div class="alert alert-info py-2 px-3 mb-4 small">
             <i class="bi bi-info-circle me-1"></i>
@@ -669,6 +700,7 @@
                                         {{ dinheiro(l.ValorReal) }}
                                     </button>
                                     <div id="edit-container-{{ l.LancamentoId }}" class="d-none">
+                                        {{ campos_baixa_rapida(l, l.LancamentoId) }}
                                         <div class="input-group input-group-sm">
                                             <span class="input-group-text">R$</span>
                                             <input type="text"
@@ -779,6 +811,7 @@
                                             {{ dinheiro(l.ValorReal) }}
                                         </button>
                                         <div id="edit-container-mobile-{{ l.LancamentoId }}" class="d-none mt-1">
+                                            {{ campos_baixa_rapida(l, 'mobile-' ~ l.LancamentoId) }}
                                             <div class="input-group input-group-sm">
                                                 <span class="input-group-text">R$</span>
                                                 <input type="text"
@@ -1042,6 +1075,7 @@
                             <select id="editarPago" class="form-select">
                                 <option value="0">Pendente</option>
                                 <option value="1">Pago</option>
+                                <option value="parcial">Parcial</option>
                             </select>
                         </div>
                         <div class="col-sm-6 col-lg-4">
@@ -1050,6 +1084,10 @@
                                 <span class="input-group-text">R$</span>
                                 <input type="text" id="editarValorReal" class="form-control text-end" inputmode="decimal" required>
                             </div>
+                        </div>
+                        <div class="col-sm-6 col-lg-4">
+                            <label for="editarDataPagamento" class="form-label">Data efetiva de pagamento</label>
+                            <input type="date" id="editarDataPagamento" class="form-control" max="{{ hoje_financeiro.isoformat() }}" data-hoje="{{ hoje_financeiro.isoformat() }}">
                         </div>
                         <div class="col-lg-8">
                             <label for="editarCarteiraId" class="form-label">Carteira</label>
@@ -1226,10 +1264,15 @@ function inicializarSeletorPeriodo() {
 window.addEventListener('DOMContentLoaded', inicializarSeletorPeriodo);
 
 function atualizarCamposEdicaoStatus() {
-    const pago = document.getElementById('editarPago')?.value === '1';
+    const status = document.getElementById('editarPago')?.value;
+    const pago = status === '1' || status === 'parcial';
     const valorRealInput = document.getElementById('editarValorReal');
     const carteiraSelect = document.getElementById('editarCarteiraId');
     const hasCarteiras = carteiraSelect?.dataset.hasCarteiras === '1';
+
+    const data = document.getElementById('editarDataPagamento');
+    data.disabled = !pago;
+    if (pago && !data.value && data.dataset.legado !== '1') data.value = data.dataset.hoje || '';
 
     if (valorRealInput) {
         valorRealInput.disabled = !pago;
@@ -1275,7 +1318,10 @@ function abrirModalEdicaoLancamento(botao) {
     document.getElementById('editarDataVencimento').value = botao.dataset.dataVencimento || '';
     document.getElementById('editarValorEstimado').value = botao.dataset.valorEstimado || '0,00';
     document.getElementById('editarValorReal').value = botao.dataset.valorReal || '0,00';
-    document.getElementById('editarPago').value = botao.dataset.pago === '1' ? '1' : '0';
+    document.getElementById('editarPago').value = botao.dataset.pago === '1' ? '1' : (botao.dataset.parcial === '1' ? 'parcial' : '0');
+    const dataPagamento = document.getElementById('editarDataPagamento');
+    dataPagamento.value = botao.dataset.dataPagamento || '';
+    dataPagamento.dataset.legado = botao.dataset.pago === '1' && !dataPagamento.value ? '1' : '0';
     document.getElementById('editarCarteiraId').value = botao.dataset.carteiraId || '';
     document.getElementById('editarLancamentoResumo').textContent = botao.dataset.descricao || '-';
     document.getElementById('editarRecorrenciaDataFim').value = botao.dataset.recorrenciaDataFim || '';
@@ -1303,7 +1349,8 @@ function abrirModalEdicaoLancamento(botao) {
 function salvarEdicaoLancamento() {
     const id = document.getElementById('editarLancamentoId')?.value;
     const botaoSalvar = document.getElementById('btnSalvarEdicaoLancamento');
-    const pago = document.getElementById('editarPago')?.value === '1';
+    const status = document.getElementById('editarPago')?.value;
+    const pago = status === '1' || status === 'parcial';
     const carteiraSelect = document.getElementById('editarCarteiraId');
     const valorRealInput = document.getElementById('editarValorReal');
     const recorrente = document.getElementById('editarRecorrente')?.checked;
@@ -1366,7 +1413,8 @@ function salvarEdicaoLancamento() {
             data_vencimento: document.getElementById('editarDataVencimento').value,
             valor_estimado: document.getElementById('editarValorEstimado').value,
             valor_real: valorRealInput.value,
-            pago: pago ? 1 : 0,
+            pago: status === 'parcial' ? 'parcial' : (pago ? 1 : 0),
+            data_pagamento: document.getElementById('editarDataPagamento')?.value || null,
             carteira_id: carteiraSelect?.value || null,
             recorrente: recorrente ? 1 : 0,
             recorrencia_data_fim: recorrente ? (document.getElementById('editarRecorrenciaDataFim')?.value || null) : null,
@@ -1547,6 +1595,8 @@ function salvarEstimado(id, contexto = '') {
 
 function salvarValor(id, contexto = '') {
     const novoValor = elementLancamento('input-valor', id, contexto).value;
+    const data_pagamento = elementLancamento('input-data', id, contexto)?.value;
+    const carteira_id = elementLancamento('input-carteira', id, contexto)?.value;
     if (window.showLoading?.('Salvando...') === false) return;
 
     fetch(routeWithId(financeRoutes.atualizarReal, id), {
@@ -1555,7 +1605,7 @@ function salvarValor(id, contexto = '') {
             'Content-Type': 'application/json',
             'X-CSRFToken': window.csrfToken
         },
-        body: JSON.stringify({ valor: novoValor })
+        body: JSON.stringify({ valor: novoValor, data_pagamento, carteira_id })
     })
     .then(response => response.json())
     .then(data => {

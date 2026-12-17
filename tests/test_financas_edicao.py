@@ -7,6 +7,7 @@ import sqlite3
 import unittest
 from contextlib import contextmanager
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -20,11 +21,15 @@ class CursorTeste:
     def __init__(self, conn):
         self.cursor = conn.cursor()
 
+    @property
+    def rowcount(self):
+        return self.cursor.rowcount
+
     def execute(self, sql, params=()):
         sql = re.sub(r'WITH \(UPDLOCK, HOLDLOCK\)', '', sql)
         sql = sql.replace('TOP 1 ', '').replace('ISNULL(', 'IFNULL(')
-        sql = sql.replace('SYSUTCDATETIME()', "datetime('now')")
-        self.cursor.execute(sql, tuple(value.isoformat() if isinstance(value, date) else value for value in params))
+        sql = sql.replace('SYSUTCDATETIME()', "datetime('now')").replace('GETDATE()', "datetime('now')")
+        self.cursor.execute(sql, tuple(str(value) if isinstance(value, (date, Decimal)) else value for value in params))
         return self
 
     def _row(self, row):
@@ -42,6 +47,8 @@ class EdicaoLancamentoTest(unittest.TestCase):
         self.conn = sqlite3.connect(':memory:')
         self.addCleanup(self.conn.close)
         self.conn.executescript('''
+            CREATE TABLE Usuarios (UsuarioId INT);
+            INSERT INTO Usuarios VALUES (1), (2);
             CREATE TABLE FIN_Categorias (CategoriaId INT, UsuarioId INT);
             INSERT INTO FIN_Categorias VALUES (1, 1);
             CREATE TABLE FIN_LancamentosRecorrentes (
@@ -51,13 +58,13 @@ class EdicaoLancamentoTest(unittest.TestCase):
                 LancamentoId INT PRIMARY KEY, UsuarioId INT, CategoriaId INT DEFAULT 1,
                 Descricao TEXT DEFAULT 'Conta', ValorEstimado REAL DEFAULT 100,
                 ValorReal REAL DEFAULT 0, Pago INT DEFAULT 0, CarteiraId INT,
-                MesReferencia INT, AnoReferencia INT, DataVencimento TEXT,
+                MesReferencia INT, AnoReferencia INT, DataVencimento TEXT, DataPagamento TEXT,
                 LancamentoRecorrenteId INT, ParcelaNumero INT, ParcelaTotal INT);
             CREATE TABLE FIN_LancamentoRecorrenteOcorrencias (
                 LancamentoId INT, UsuarioId INT, LancamentoRecorrenteId INT);
             CREATE TABLE FIN_Rendas (
                 RendaId INT, UsuarioId INT, Descricao TEXT, ValorPrevisto REAL,
-                ValorReal REAL, DataRecebimento TEXT, MesReferencia INT, AnoReferencia INT);
+                ValorReal REAL, DataRecebimento TEXT, DataRecebimentoEfetivo TEXT, MesReferencia INT, AnoReferencia INT);
         ''')
         self.app = Flask(__name__)
         self.app.secret_key = 'test-only'
@@ -67,7 +74,6 @@ class EdicaoLancamentoTest(unittest.TestCase):
         patches = {
             'current_user': SimpleNamespace(is_authenticated=True, get_id=lambda: '1'),
             'get_db_cursor': self.db_cursor,
-            'garantir_schema_parcelas_lancamentos': None,
             'obter_resumo_carteiras': {'ativas': 1},
             'carteira_ativa_existe': True,
             'movimentar_carteira': None,
@@ -81,6 +87,7 @@ class EdicaoLancamentoTest(unittest.TestCase):
             self.mocks[name] = p.start()
             self.addCleanup(p.stop)
         self.add_entry(1, 12, 2026)
+        self.enterContext(patch.object(financas, 'hoje_financeiro', return_value=date(2026, 12, 17)))
 
     @contextmanager
     def db_cursor(self):
@@ -173,7 +180,7 @@ class EdicaoLancamentoTest(unittest.TestCase):
 
     def test_paid_zero_does_not_use_estimate_in_daily_projection(self):
         self.conn.execute('UPDATE FIN_Lancamentos SET Pago=1, ValorReal=0 WHERE LancamentoId=1')
-        summary = financas.montar_fluxo_caixa_diario(CursorTeste(self.conn), 1, 12, 2026, 500)
+        summary = financas.montar_fluxo_caixa_diario(CursorTeste(self.conn), 1, 12, 2026, 500, hoje=date(2027, 1, 1))
         self.assertEqual(summary['total_saidas'], 0)
         self.assertEqual(summary['saldo_final'], 500)
 

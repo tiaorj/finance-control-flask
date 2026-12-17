@@ -1,42 +1,15 @@
-from calendar import monthrange
-from datetime import date, datetime
+from datetime import datetime
 from zoneinfo import ZoneInfo
+
+from services.financeiro.calculos import dinheiro
+from services.financeiro.fluxo_caixa import ajustar_caixa as ajustar_caixa
+from services.financeiro.fluxo_caixa import bloquear_usuario
+from services.financeiro.recorrencias import data_vencimento_assinatura, normalizar_data
 
 
 def periodo_atual():
     hoje = datetime.now(ZoneInfo('America/Sao_Paulo'))
     return hoje.month, hoje.year
-
-
-def chave_periodo(mes, ano):
-    return ano * 12 + mes
-
-
-def normalizar_data(valor):
-    if isinstance(valor, datetime):
-        return valor.date()
-    if isinstance(valor, date):
-        return valor
-    if isinstance(valor, str) and valor:
-        return datetime.strptime(valor[:10], '%Y-%m-%d').date()
-    return None
-
-
-def ajustar_caixa(cursor, usuario_id, mes, ano, delta):
-    if not delta:
-        return
-
-    cursor.execute("""
-        UPDATE FIN_Caixa
-        SET SaldoAtual = ISNULL(SaldoAtual, 0) + ?, DataAtualizacao = GETDATE()
-        WHERE UsuarioId = ? AND MesReferencia = ? AND AnoReferencia = ?
-    """, (delta, usuario_id, mes, ano))
-
-    if cursor.rowcount == 0:
-        cursor.execute("""
-            INSERT INTO FIN_Caixa (UsuarioId, MesReferencia, AnoReferencia, SaldoAtual, DataAtualizacao)
-            VALUES (?, ?, ?, ?, GETDATE())
-        """, (usuario_id, mes, ano, delta))
 
 
 def garantir_categoria_financeira(cursor, usuario_id, nome, cor_hex):
@@ -52,46 +25,28 @@ def garantir_categoria_financeira(cursor, usuario_id, nome, cor_hex):
 
     cursor.execute("""
         INSERT INTO FIN_Categorias (UsuarioId, Nome, CorHex)
+        OUTPUT INSERTED.CategoriaId
         VALUES (?, ?, ?)
     """, (usuario_id, nome, cor_hex))
-    cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
     return int(cursor.fetchone()[0])
-
-
-def data_vencimento_assinatura(data_renovacao, ciclo, mes, ano):
-    data_base = normalizar_data(data_renovacao)
-    if not data_base:
-        return None
-
-    ciclo = (ciclo or 'mensal').lower()
-    periodo_base = chave_periodo(data_base.month, data_base.year)
-    periodo_destino = chave_periodo(mes, ano)
-
-    if periodo_destino < periodo_base:
-        return None
-
-    if ciclo == 'anual' and mes != data_base.month:
-        return None
-
-    ultimo_dia = monthrange(ano, mes)[1]
-    return date(ano, mes, min(data_base.day, ultimo_dia))
 
 
 def criar_lancamento_assinatura(cursor, usuario_id, assinatura, categoria_id, data_vencimento, mes, ano):
     descricao = f"Assinatura - {assinatura.Nome}"
-    valor = float(assinatura.Valor or 0)
+    valor = dinheiro(assinatura.Valor)
 
     cursor.execute("""
         INSERT INTO FIN_Lancamentos
         (UsuarioId, CategoriaId, Descricao, ValorEstimado, ValorReal,
          DataVencimento, MesReferencia, AnoReferencia, Pago)
+        OUTPUT INSERTED.LancamentoId
         VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0)
     """, (usuario_id, categoria_id, descricao, valor, data_vencimento, mes, ano))
-    cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
     return int(cursor.fetchone()[0])
 
 
 def sincronizar_assinaturas_periodo(cursor, usuario_id, mes, ano, assinatura_id=None):
+    bloquear_usuario(cursor, usuario_id)
     categoria_id = garantir_categoria_financeira(cursor, usuario_id, 'Assinaturas', '#7c3aed')
 
     params = [usuario_id]
@@ -114,9 +69,9 @@ def sincronizar_assinaturas_periodo(cursor, usuario_id, mes, ano, assinatura_id=
             continue
 
         cursor.execute("""
-            SELECT M.AssinaturaLancamentoId, M.LancamentoId, L.Pago,
+            SELECT M.AssinaturaLancamentoId, M.LancamentoId, L.Pago, L.DataPagamento,
                    ISNULL(M.Ignorado, 0) AS Ignorado
-            FROM FIN_AssinaturaLancamentos M
+            FROM FIN_AssinaturaLancamentos M WITH (UPDLOCK, HOLDLOCK)
             LEFT JOIN FIN_Lancamentos L
                 ON L.LancamentoId = M.LancamentoId AND L.UsuarioId = M.UsuarioId
             WHERE M.UsuarioId = ? AND M.AssinaturaId = ?
@@ -128,15 +83,15 @@ def sincronizar_assinaturas_periodo(cursor, usuario_id, mes, ano, assinatura_id=
             continue
 
         if vinculo and vinculo.Pago is not None:
-            if not vinculo.Pago:
+            if not vinculo.Pago and not vinculo.DataPagamento:
                 cursor.execute("""
                     UPDATE FIN_Lancamentos
                     SET CategoriaId = ?, Descricao = ?, ValorEstimado = ?, DataVencimento = ?
-                    WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0
+                    WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0 AND DataPagamento IS NULL
                 """, (
                     categoria_id,
                     f"Assinatura - {assinatura.Nome}",
-                    float(assinatura.Valor or 0),
+                    dinheiro(assinatura.Valor),
                     data_vencimento,
                     vinculo.LancamentoId,
                     usuario_id,
@@ -178,8 +133,9 @@ def sincronizar_assinatura_primeiro_periodo(cursor, usuario_id, assinatura_id):
 
 
 def remover_lancamentos_assinatura_pendentes(cursor, usuario_id, assinatura_id, remover_mapeamentos_pagos=False):
+    bloquear_usuario(cursor, usuario_id)
     cursor.execute("""
-        SELECT M.AssinaturaLancamentoId, M.LancamentoId, L.Pago
+        SELECT M.AssinaturaLancamentoId, M.LancamentoId, L.Pago, L.DataPagamento
         FROM FIN_AssinaturaLancamentos M
         LEFT JOIN FIN_Lancamentos L
             ON L.LancamentoId = M.LancamentoId AND L.UsuarioId = M.UsuarioId
@@ -188,10 +144,10 @@ def remover_lancamentos_assinatura_pendentes(cursor, usuario_id, assinatura_id, 
     vinculos = cursor.fetchall()
 
     for vinculo in vinculos:
-        if vinculo.Pago is None or not vinculo.Pago:
+        if not vinculo.Pago and not vinculo.DataPagamento:
             cursor.execute("""
                 DELETE FROM FIN_Lancamentos
-                WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0
+                WHERE LancamentoId = ? AND UsuarioId = ? AND Pago = 0 AND DataPagamento IS NULL
             """, (vinculo.LancamentoId, usuario_id))
             cursor.execute("""
                 DELETE FROM FIN_AssinaturaLancamentos

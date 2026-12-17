@@ -10,6 +10,8 @@ from routes.financeiro_integracoes import (
     remover_lancamentos_assinatura_pendentes,
     sincronizar_assinatura_primeiro_periodo,
 )
+from services.financeiro.calculos import ZERO, dinheiro, ler_valor
+from services.financeiro.fluxo_caixa import bloquear_usuario
 
 
 assinaturas_bp = Blueprint('assinaturas', __name__, url_prefix='/app/assinaturas')
@@ -20,17 +22,11 @@ def usuario_atual_id():
     return int(current_user.get_id())
 
 
-def parse_money(valor, default=0.0):
-    if valor is None:
-        return default
-
-    valor_limpo = str(valor).replace('R$', '').replace(' ', '')
-    if ',' in valor_limpo:
-        valor_limpo = valor_limpo.replace('.', '').replace(',', '.')
+def parse_money(valor):
     try:
-        return float(valor_limpo) if valor_limpo else default
+        return ler_valor(valor)
     except ValueError:
-        return default
+        return ZERO
 
 
 def normalizar_data(valor):
@@ -44,7 +40,7 @@ def normalizar_data(valor):
 
 
 def valor_mensalizado(valor, ciclo):
-    valor = float(valor or 0)
+    valor = dinheiro(valor)
     return valor / 12 if ciclo == 'anual' else valor
 
 
@@ -61,7 +57,7 @@ def montar_resumo_assinaturas(cursor, usuario_id, hoje=None, usuarios_ids=None):
     """, tuple(usuarios_ids))
     assinaturas = cursor.fetchall()
 
-    total_mensal = 0.0
+    total_mensal = ZERO
     proximas = []
     for assinatura in assinaturas:
         ciclo = (assinatura.Ciclo or 'mensal').lower()
@@ -73,15 +69,15 @@ def montar_resumo_assinaturas(cursor, usuario_id, hoje=None, usuarios_ids=None):
             proximas.append({
                 'id': assinatura.AssinaturaId,
                 'nome': assinatura.Nome,
-                'valor': float(assinatura.Valor or 0),
+                'valor': dinheiro(assinatura.Valor),
                 'ciclo': ciclo,
                 'data_renovacao': data_renovacao,
                 'dias': dias,
             })
 
     return {
-        'total_mensal': total_mensal,
-        'total_anual': total_mensal * 12,
+        'total_mensal': dinheiro(total_mensal),
+        'total_anual': dinheiro(total_mensal * 12),
         'ativas': len(assinaturas),
         'proximas': proximas[:5],
     }
@@ -166,6 +162,7 @@ def form(id):
             return redirect(url_for('assinaturas.form', id=id) if id else url_for('assinaturas.form'))
 
         with get_db_cursor() as cursor:
+            bloquear_usuario(cursor, usuario_id)
             if id:
                 remover_lancamentos_assinatura_pendentes(cursor, usuario_id, id)
                 cursor.execute("""
@@ -181,9 +178,9 @@ def form(id):
                 cursor.execute("""
                     INSERT INTO FIN_Assinaturas
                     (UsuarioId, Nome, Categoria, Valor, Ciclo, DataRenovacao, Ativa, Observacoes)
+                    OUTPUT INSERTED.AssinaturaId
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, (usuario_id, nome, categoria, valor, ciclo, data_renovacao, ativa, observacoes))
-                cursor.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
                 nova_assinatura_id = int(cursor.fetchone()[0])
                 if ativa:
                     sincronizar_assinatura_primeiro_periodo(cursor, usuario_id, nova_assinatura_id)
@@ -209,6 +206,7 @@ def excluir(id):
     usuario_id = usuario_atual_id()
 
     with get_db_cursor() as cursor:
+        bloquear_usuario(cursor, usuario_id)
         remover_lancamentos_assinatura_pendentes(cursor, usuario_id, id, remover_mapeamentos_pagos=True)
         cursor.execute("DELETE FROM FIN_Assinaturas WHERE AssinaturaId = ? AND UsuarioId = ?", (id, usuario_id))
 

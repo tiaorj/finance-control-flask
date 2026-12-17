@@ -370,6 +370,10 @@
                                     <small>Contas que voltam todo m&ecirc;s</small>
                                 </span>
                             </a>
+                            <a class="app-nav-link {{ 'active' if endpoint == 'financas.planejamento' else '' }}" href="{{ url_for('financas.planejamento') }}">
+                                <i class="bi bi-graph-up-arrow"></i>
+                                <span class="app-nav-copy"><strong>Planejamento Financeiro</strong><small>Projeções e reserva mínima</small></span>
+                            </a>
                             <a class="app-nav-link {{ 'active' if endpoint == 'financas.carteiras' else '' }}" href="{{ url_for('financas.carteiras') }}">
                                 <i class="bi bi-wallet2"></i>
                                 <span class="app-nav-copy">
