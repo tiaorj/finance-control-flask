@@ -2086,3 +2086,38 @@ body {
         width: 100%;
     }
 }
+
+/* Listas financeiras */
+.finance-list.finance-page {
+    background: #f6f8fb;
+    min-height: calc(100vh - 160px);
+}
+
+.finance-list .finance-card {
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 8px;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+}
+
+.finance-list .table-finance {
+    min-width: 620px;
+    font-variant-numeric: tabular-nums;
+}
+.finance-list .table-finance td { white-space: nowrap; }
+.finance-list .table-finance .descricao { white-space: normal; overflow-wrap: anywhere; min-width: 185px; }
+.finance-list .table-finance .inativa td:not(:last-child) { opacity: .72; }
+.finance-list .table-finance .categoria {
+    border-left: 4px solid var(--cor);
+    background: color-mix(in srgb, var(--cor) 12%, white);
+    color: #334155;
+}
+
+.finance-list .table-finance th {
+    color: #64748b;
+    font-size: .76rem;
+    letter-spacing: 0;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.finance-list .table-finance tr > :first-child { padding-left: 1rem; }
+.finance-list .table-finance td:last-child { text-align: right; padding-right: 1rem; }

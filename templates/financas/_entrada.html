@@ -1,0 +1,40 @@
+{% import 'financas/_controles.html' as ui with context %}
+{% macro carteira(receber=false) %}
+<div class="col-md-4">
+  <label class="d-block small fw-bold text-muted">Carteira
+    <select name="carteira_id" class="form-select mt-1" {% if receber %}required{% endif %}>
+      <option value="">{{ 'Selecione…' if receber else 'Sem carteira' }}</option>
+      {% for c in carteiras %}<option value="{{ c.CarteiraId }}">{{ c.Nome }}</option>{% endfor %}
+    </select>
+  </label>
+</div>
+{% endmacro %}
+
+{% macro basicos(fixa=false) %}
+  {{ ui.campo('descricao','Descrição',required='required',maxlength=140 if fixa else none) }}
+  <div class="col-md-4">
+    <label class="d-block small fw-bold text-muted">Categoria
+      <select name="categoria_renda_id" class="form-select mt-1">
+        <option value="">Sem categoria</option>
+        {% for c in categorias_renda %}<option value="{{ c.CategoriaRendaId }}">{{ c.Nome }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  {{ carteira() }}
+  {{ ui.campo('valor_previsto','Valor previsto (R$)',placeholder='0,00',required='required' if fixa else none) }}
+{% endmacro %}
+
+{% macro ciclo(opcoes, fixa=false) %}
+  <div class="col-md-4">
+    <label class="d-block small fw-bold text-muted">Periodicidade
+      <select name="{{ 'periodicidade' if fixa else 'periodicidade_recorrente' }}" class="form-select mt-1">
+        {% for valor, item in opcoes.items() %}<option value="{{ valor }}">{{ item.label }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="col-md-4" data-intervalo hidden>
+    <label class="d-block small fw-bold text-muted">Intervalo em meses
+      <input type="number" name="{{ 'intervalo_meses' if fixa else 'intervalo_recorrente' }}" class="form-control mt-1" min="1" value="1">
+    </label>
+  </div>
+{% endmacro %}

@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% block content %}
+<div class="finance-page finance-list py-4">
+  <div class="container-fluid">
+    <div class="d-flex flex-wrap justify-content-between align-items-start mb-3 gap-3">
+      <div>
+        <h2 class="fw-bold text-dark mb-1"><i class="bi bi-{{ icone }} me-2"></i>{{ titulo }}</h2>
+        <div class="text-muted">{{ subtitulo }}</div>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-primary fw-bold" data-bs-toggle="collapse" data-bs-target="#cadastro" aria-controls="cadastro" aria-expanded="false">+ Nova {{ singular }}</button>
+        <a href="{{ url_for('financas.dashboard') }}" class="btn btn-outline-primary fw-bold"><i class="bi bi-arrow-left me-1"></i>Voltar ao financeiro</a>
+      </div>
+    </div>
+    <div class="collapse" id="cadastro">
+      <form method="post" action="{{ criar }}" class="finance-card bg-white p-3 mb-4">
+        {{ ui.csrf() }}
+        <div class="row g-3 align-items-end">
+          {{ campos(false) }}
+          <div class="col-auto"><button class="btn btn-success fw-bold"><i class="bi bi-plus-circle me-1"></i>Adicionar</button></div>
+        </div>
+      </form>
+    </div>
+    {% block antes %}{% endblock %}
+    <div class="finance-card bg-white">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 border-bottom">
+        <h6 class="fw-bold mb-0">{{ lista }}</h6>
+        <span class="badge text-bg-light me-auto" data-contador aria-live="polite"></span>
+        {% for label in totais %}
+          <div class="small text-muted">{{ label }} <strong class="text-dark ms-1 fs-6" data-total></strong></div>
+        {% endfor %}
+      </div>
+      <div class="d-flex flex-wrap gap-2 p-3 align-items-center">
+        <input class="form-control flex-fill w-auto" type="search" data-busca aria-label="Buscar por nome ou descrição" placeholder="Buscar por nome ou descrição">
+        {% for label in filtros %}
+          <select class="form-select w-auto mw-100" data-filtro aria-label="{{ label }}"><option value="">{{ label }}</option></select>
+        {% endfor %}
+        <div class="d-flex flex-wrap gap-1" role="group" aria-label="Status">
+          {% for nome in ['Todas'] + (estados|default(['Ativas','Inativas'])) %}
+            <input class="btn-check" type="radio" name="filtroStatus" id="status{{ loop.index }}" value="{{ loop.index0 }}" {% if loop.first %}checked{% endif %}>
+            <label class="btn btn-sm btn-outline-primary rounded-pill px-3" for="status{{ loop.index }}">{{ nome }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 table-finance">
+          <thead class="table-light"><tr>
+            {% for coluna in colunas %}<th class="{{ 'text-end' if coluna in monetarias|default([]) }}">{{ coluna }}</th>{% endfor %}
+            <th class="text-end pe-3">Ações</th>
+          </tr></thead>
+          <tbody>
+            {% block linhas %}{% endblock %}
+            <tr data-vazio hidden><td colspan="{{ colunas|length + 1 }}" class="text-center text-muted py-5"></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% block depois %}{% endblock %}
+  </div>
+</div>
+{% if editavel|default(true) %}
+  {% call ui.modal('editar', 'Editar ' ~ singular, 'Salvar alterações', ajax|default(false)) %}
+    {{ campos(true) }}
+  {% endcall %}
+{% endif %}
+{% block extras %}{% endblock %}
+<script src="{{ url_for('static', filename='js/finance-list.js') }}" defer></script>
+{% endblock %}

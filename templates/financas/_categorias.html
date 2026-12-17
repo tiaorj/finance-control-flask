@@ -1,0 +1,39 @@
+{% extends 'financas/_lista.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% set titulo = 'Categorias de entradas' if entradas else 'Categorias de gastos' %}
+{% set singular = 'categoria' %}
+{% set icone = 'tags' %}
+{% set subtitulo = 'Organize os lançamentos por nome e cor.' %}
+{% set criar = url_for('financas.categorias_rendas' if entradas else 'financas.categorias') %}
+{% set lista = 'Minhas categorias' %}
+{% set colunas = ['Categoria','Entradas','Previsto','Recebido'] if entradas else ['Categoria','Lançamentos','Pendentes','Pagos'] %}
+{% set monetarias = ['Previsto','Recebido'] %}
+{% set estados = ['Em uso','Sem uso'] %}
+{% set editavel = false %}
+
+{% macro campos(editar) %}
+  {{ ui.campo('nome','Nome', maxlength=80, required='required') }}
+  {{ ui.cor() }}
+{% endmacro %}
+
+{% block linhas %}
+  {% for c in categorias %}
+    {% set uso = (c.TotalRendas if entradas else c.TotalLancamentos) or 0 %}
+    {{ ui.linha(c.Nome, 1 if uso else 2) }}
+      <td>{{ ui.badge(c.Nome, c.CorHex or cor_padrao) }}</td>
+      <td>{{ uso }}</td>
+      {% if entradas %}
+        <td class="text-end">{{ ui.dinheiro(c.TotalPrevisto) }}</td>
+        <td class="text-end text-success">{{ ui.dinheiro(c.TotalReal) }}</td>
+      {% else %}
+        <td>{{ c.Pendentes or 0 }}</td><td>{{ c.Pagos or 0 }}</td>
+      {% endif %}
+      <td>
+        {% if uso %}<span class="badge text-bg-secondary">Em uso</span>
+        {% elif entradas %}{{ ui.excluir(url_for('financas.excluir_categoria_renda', id=c.CategoriaRendaId), 'Excluir esta categoria de renda?', c.Nome) }}
+        {% else %}{{ ui.excluir(url_for('financas.excluir_categoria', id=c.CategoriaId), 'Excluir esta categoria?', c.Nome) }}
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+{% endblock %}

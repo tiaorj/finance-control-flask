@@ -1,370 +1,96 @@
-{% extends "base.html" %}
-{% macro dinheiro(valor) -%}R$ {{ (valor or 0) | formato_real }}{%- endmacro %}
+{% extends 'financas/_lista.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% set titulo = 'Entradas' %}
+{% set singular = 'entrada' %}
+{% set icone = 'cash-stack' %}
+{% set subtitulo = 'Acompanhe os valores previstos e os recebimentos do mês.' %}
+{% set criar = url_for('financas.gerenciar_rendas',mes=mes,ano=ano) %}
+{% set lista = 'Entradas do mês' %}
+{% set colunas = ["Categoria","Descrição","Carteira","Previsto","Recebido","A receber","Status"] %}
+{% set totais = ["Previsto","Recebido","A receber"] %}
+{% set filtros = ["Todas as categorias","Todas as carteiras"] %}
+{% set monetarias = ["Previsto","Recebido","A receber"] %}
+{% import 'financas/_entrada.html' as entrada with context %}
+{% set ajax = true %}
+{% set estados = ['Pendentes','Recebidas'] %}
 
-{% block content %}
-<div class="container py-5">
-    <div class="card shadow-sm border-0 mb-4">
-        <div class="card-header bg-primary text-white fw-bold">
-            <i class="bi bi-bank me-2"></i>{% if resumo_carteiras.ativas %}Carteiras{% else %}Atualizar Saldo em Conta{% endif %}
-        </div>
-        <div class="card-body">
-            {% if resumo_carteiras.ativas %}
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                    <div>
-                        <div class="text-muted small fw-bold text-uppercase">Saldo total nas carteiras</div>
-                        <div class="h4 fw-bold text-success mb-0">{{ dinheiro(resumo_carteiras.saldo_total) }}</div>
-                    </div>
-                    <div class="d-flex flex-wrap gap-2">
-                        {% for carteira in carteiras[:3] %}
-                            <span class="badge rounded-pill" style="background-color: {{ carteira.CorHex or cor_padrao }};">
-                                {{ carteira.Nome }}: {{ dinheiro(carteira.SaldoAtual) }}
-                            </span>
-                        {% endfor %}
-                        <a href="{{ url_for('financas.carteiras') }}" class="btn btn-sm btn-outline-primary fw-bold">
-                            Gerenciar carteiras
-                        </a>
-                    </div>
-                </div>
-            {% else %}
-            <form method="POST" action="{{ url_for('financas.atualizar_saldo', mes=mes, ano=ano) }}" class="d-flex flex-wrap align-items-center gap-3">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <label for="saldo_conta" class="form-label mb-0 fw-bold">Saldo atual no banco:</label>
-                <div class="input-group flex-grow-1" style="min-width: 220px;">
-                    <span class="input-group-text">R$</span>
-                    <input type="text" id="saldo_conta" class="form-control" name="saldo_conta" value="{{ saldo_atual | formato_real }}" placeholder="0,00" required>
-                </div>
-                <button type="submit" class="btn btn-primary fw-bold">Atualizar</button>
-                <a href="{{ url_for('financas.carteiras') }}" class="btn btn-outline-primary fw-bold">Criar carteiras</a>
-            </form>
-            <div class="form-text mt-2 text-muted">
-                <i class="bi bi-info-circle"></i> Com carteiras, rendas recebidas atualizam o saldo automaticamente.
-            </div>
-            {% endif %}
-        </div>
+{% macro campos(editar) %}
+  {{ entrada.basicos() }}
+  {{ ui.campo('valor_real','Valor recebido (R$)',valor='0,00') }}
+  {% if not editar %}
+    {{ ui.campo('data_recebimento','Data de recebimento','date',required='required') }}
+    <label class="col-auto"><input class="form-check-input me-2" type="checkbox" name="recorrente">Entrada recorrente</label>
+    <div data-recorrencia hidden><div class="row g-3">{{ entrada.ciclo(periodicidades_renda) }}</div></div>
+  {% endif %}
+{% endmacro %}
+
+{% block antes %}
+  <div class="finance-card bg-white d-flex flex-wrap gap-2 align-items-center mb-3 p-3">
+    <div class="btn-group me-auto">
+      {% for delta in [-1,0,1] %}
+        {% set indice = mes - 1 + delta %}
+        {% if delta %}
+          <a class="btn btn-sm btn-outline-secondary" href="?mes={{ indice % 12 + 1 }}&ano={{ ano + indice // 12 }}" aria-label="{{ 'Mês anterior' if delta < 0 else 'Próximo mês' }}">
+            <i class="bi bi-chevron-{{ 'left' if delta < 0 else 'right' }}"></i>
+          </a>
+        {% else %}<span class="btn btn-sm btn-light fw-bold">{{ '%02d'|format(mes) }}/{{ ano }}</span>{% endif %}
+      {% endfor %}
     </div>
+    {% if resumo_carteiras.ativas %}
+      <details class="small">
+        <summary>Saldo nas carteiras <strong class="text-success">{{ ui.dinheiro(resumo_carteiras.saldo_total) }}</strong></summary>
+        {% for c in carteiras %}
+          <div class="mt-1">{{ ui.badge(c.Nome,c.CorHex) }} {{ ui.dinheiro(c.SaldoAtual) }}</div>
+        {% endfor %}
+      </details>
+    {% else %}
+      <form method="post" action="{{ url_for('financas.atualizar_saldo',mes=mes,ano=ano) }}" class="d-flex flex-wrap gap-2 align-items-center">
+        {{ ui.csrf() }}
+        <label for="saldo_conta" class="small">Saldo em conta (R$)</label>
+        <input id="saldo_conta" name="saldo_conta" class="form-control form-control-sm w-auto" value="{{ saldo_atual|formato_real }}" required>
+        <button class="btn btn-sm btn-outline-primary">Atualizar</button>
+      </form>
+    {% endif %}
+    {% for endpoint, label in [('carteiras','Carteiras'),('rendas_recorrentes','Entradas fixas'),('categorias_rendas','Categorias')] %}
+      <a href="{{ url_for('financas.' ~ endpoint) }}" class="btn btn-sm btn-outline-primary">{{ label }}</a>
+    {% endfor %}
+  </div>
+{% endblock %}
 
-    <div class="row g-4">
-        <div class="col-lg-4">
-            <div class="card shadow-sm border-0">
-                <div class="card-header bg-success text-white fw-bold">
-                    <i class="bi bi-graph-up-arrow me-2"></i>Nova Renda
-                </div>
-                <div class="card-body">
-                    <form method="POST">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <div class="mb-3">
-                            <label class="form-label">Descrição</label>
-                            <input type="text" name="descricao" class="form-control" placeholder="Ex: Pro-labore" required>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Categoria</label>
-                            <select name="categoria_renda_id" class="form-select">
-                                <option value="">Sem categoria</option>
-                                {% for categoria in categorias_renda %}
-                                    <option value="{{ categoria.CategoriaRendaId }}">{{ categoria.Nome }}</option>
-                                {% endfor %}
-                            </select>
-                            {% if not categorias_renda %}
-                                <a href="{{ url_for('financas.categorias_rendas') }}" class="btn btn-sm btn-outline-success fw-bold mt-2">
-                                    <i class="bi bi-tags me-1"></i>Criar categoria de renda
-                                </a>
-                            {% endif %}
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Valor Previsto</label>
-                            <input type="text" name="valor_previsto" class="form-control" placeholder="0,00">
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Valor Real Recebido</label>
-                            <input type="text" name="valor_real" class="form-control" value="0,00" placeholder="0,00">
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Carteira de destino</label>
-                            <select name="carteira_id" class="form-select">
-                                <option value="">Selecione...</option>
-                                {% for carteira in carteiras %}
-                                    <option value="{{ carteira.CarteiraId }}">{{ carteira.Nome }}</option>
-                                {% endfor %}
-                            </select>
-                            {% if not carteiras %}
-                                <a href="{{ url_for('financas.carteiras') }}" class="btn btn-sm btn-outline-primary fw-bold mt-2">
-                                    <i class="bi bi-wallet2 me-1"></i>Criar carteira
-                                </a>
-                            {% endif %}
-                        </div>
-                        <div class="mb-4">
-                            <label class="form-label">Data do Recebimento</label>
-                            <input type="date" name="data_recebimento" class="form-control" required>
-                        </div>
-                        <div class="border rounded p-3 mb-4 bg-light">
-                            <div class="form-check form-switch">
-                                <input class="form-check-input" type="checkbox" role="switch" id="rendaRecorrente" name="recorrente">
-                                <label class="form-check-label fw-bold" for="rendaRecorrente">Repetir automaticamente</label>
-                            </div>
-                            <div id="opcoesRecorrencia" class="row g-2 mt-2 d-none">
-                                <div class="col-7">
-                                    <label class="form-label small text-muted mb-1">Periodicidade</label>
-                                    <select name="periodicidade_recorrente" id="periodicidadeRecorrente" class="form-select form-select-sm">
-                                        {% for valor, item in periodicidades_renda.items() %}
-                                            <option value="{{ valor }}">{{ item.label }}</option>
-                                        {% endfor %}
-                                    </select>
-                                </div>
-                                <div class="col-5 d-none" id="intervaloRecorrenteGrupo">
-                                    <label class="form-label small text-muted mb-1">Meses</label>
-                                    <input type="number" min="1" name="intervalo_recorrente" class="form-control form-control-sm" value="1">
-                                </div>
-                            </div>
-                        </div>
-                        <button type="submit" class="btn btn-success w-100 fw-bold">Salvar Renda</button>
-                    </form>
-                </div>
-            </div>
-        </div>
+{% block linhas %}
+  {% for r in rendas %}
+    {% set categoria = r.CategoriaNome or 'Sem categoria' %}
+    {% set carteira = r.CarteiraNome or 'Sem carteira' %}
+    {% set dados = dict(descricao=r.Descricao, categoria_renda_id=r.CategoriaRendaId, carteira_id=r.CarteiraId,
+        valor_previsto=r.ValorPrevisto|formato_real, valor_real=r.ValorReal|formato_real) %}
+    {% set valores = [r.ValorPrevisto,r.ValorReal,r.ValorAReceber] %}
+    {{ ui.linha(r.Descricao, 2 if r.Recebida else 1, [categoria,carteira], valores, r.Recebida) }}
+      <td>{{ ui.badge(categoria,r.CategoriaCorHex) }}</td>
+      <td class="descricao"><strong>{{ r.Descricao }}</strong>
+        {% if r.Recorrente %}<div class="small text-muted"><i class="bi bi-arrow-repeat"></i> {{ r.RecorrenciaLabel }}</div>{% endif %}
+      </td>
+      <td>{{ ui.badge(carteira,r.CarteiraCorHex) }}</td>
+      {% for valor in valores %}<td class="text-end fw-semibold">{{ ui.dinheiro(valor) }}</td>{% endfor %}
+      <td>{{ ui.status(r.Recebida,'Recebida','Pendente') }}</td>
+      <td>
+        {% if not r.Recebida and carteiras %}
+          {{ ui.abrir(url_for('financas.receber_renda',id=r.RendaId),dict(carteira_id=r.CarteiraId),r.Descricao,'receber','check-circle','Receber') }}
+        {% else %}
+          {% set acao = 'Reabrir' if r.Recebida else 'Receber' %}
+          <form method="post" class="d-inline" action="{{ url_for('financas.reabrir_renda' if r.Recebida else 'financas.receber_renda',id=r.RendaId) }}">
+            {{ ui.csrf() }}
+            <button class="btn btn-sm btn-outline-success" title="{{ acao }}" aria-label="{{ acao }} {{ r.Descricao }}"><i class="bi bi-{{ 'arrow-counterclockwise' if r.Recebida else 'check-circle' }}"></i></button>
+          </form>
+        {% endif %}
+        {{ ui.abrir(url_for('financas.editar_renda',id=r.RendaId),dados,r.Descricao) }}
+        {{ ui.excluir(url_for('financas.deletar_renda',id=r.RendaId),'Tem certeza que deseja excluir esta renda?',r.Descricao,ajax=true) }}
+      </td>
+    </tr>
+  {% endfor %}
+{% endblock %}
 
-        <div class="col-lg-8">
-            <div class="card shadow-sm border-0">
-                <div class="card-body">
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                        <div>
-                            <h5 class="fw-bold mb-0">Entradas do Mês</h5>
-                            <div class="text-muted small">{{ mes }}/{{ ano }}</div>
-                        </div>
-                        <div class="d-flex flex-wrap gap-2">
-                            <a href="{{ url_for('financas.rendas_recorrentes') }}" class="btn btn-sm btn-outline-primary fw-bold">
-                                <i class="bi bi-arrow-repeat me-1"></i>Recorrentes
-                            </a>
-                            <a href="{{ url_for('financas.categorias_rendas') }}" class="btn btn-sm btn-outline-success fw-bold">
-                                <i class="bi bi-tags me-1"></i>Categorias
-                            </a>
-                            <div class="btn-group" role="group" aria-label="Navegação por mês">
-                            <a href="?mes={{ mes-1 if mes > 1 else 12 }}&ano={{ ano if mes > 1 else ano-1 }}" class="btn btn-sm btn-outline-secondary">
-                                <i class="bi bi-chevron-left"></i>
-                            </a>
-                            <a href="?mes={{ mes+1 if mes < 12 else 1 }}&ano={{ ano if mes < 12 else ano+1 }}" class="btn btn-sm btn-outline-secondary">
-                                <i class="bi bi-chevron-right"></i>
-                            </a>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="table-responsive">
-                        <table class="table align-middle">
-                            <thead>
-                                <tr>
-                                    <th>Descrição</th>
-                                    <th>Categoria</th>
-                                    <th>Carteira</th>
-                                    <th class="text-end">Previsto</th>
-                                    <th class="text-end">Recebido</th>
-                                    <th class="text-end">A receber</th>
-                                    <th class="text-center">Ações</th>
-                                    <th class="text-center">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for r in rendas %}
-                                    <tr id="linha-renda-{{ r.RendaId }}">
-                                        <td>
-                                            <span id="desc-text-{{ r.RendaId }}">{{ r.Descricao }}</span>
-                                            {% if r.Recorrente %}
-                                                <span class="badge rounded-pill text-bg-light ms-1" title="{{ r.RecorrenciaLabel }}">
-                                                    <i class="bi bi-arrow-repeat"></i>
-                                                </span>
-                                            {% endif %}
-                                            <input type="text" id="desc-edit-{{ r.RendaId }}" class="form-control form-control-sm d-none" value="{{ r.Descricao }}">
-                                        </td>
-                                        <td>
-                                            <span id="cat-text-{{ r.RendaId }}" class="badge rounded-pill"
-                                                  style="background-color: {{ r.CategoriaCorHex or cor_padrao }};">
-                                                {{ r.CategoriaNome or 'Sem categoria' }}
-                                            </span>
-                                            <select id="cat-edit-{{ r.RendaId }}" class="form-select form-select-sm d-none">
-                                                <option value="">Sem categoria</option>
-                                                {% for categoria in categorias_renda %}
-                                                    <option value="{{ categoria.CategoriaRendaId }}" {% if r.CategoriaRendaId == categoria.CategoriaRendaId %}selected{% endif %}>
-                                                        {{ categoria.Nome }}
-                                                    </option>
-                                                {% endfor %}
-                                            </select>
-                                        </td>
-                                        <td>
-                                            <span id="wallet-text-{{ r.RendaId }}" class="badge rounded-pill"
-                                                  style="background-color: {{ r.CarteiraCorHex or '#6c757d' }};">
-                                                {{ r.CarteiraNome or 'A receber' }}
-                                            </span>
-                                            <select id="wallet-edit-{{ r.RendaId }}" class="form-select form-select-sm d-none">
-                                                <option value="">Sem carteira</option>
-                                                {% for carteira in carteiras %}
-                                                    <option value="{{ carteira.CarteiraId }}" {% if r.CarteiraId == carteira.CarteiraId %}selected{% endif %}>
-                                                        {{ carteira.Nome }}
-                                                    </option>
-                                                {% endfor %}
-                                            </select>
-                                        </td>
-                                        <td class="text-end">
-                                            <span id="prev-text-{{ r.RendaId }}">{{ dinheiro(r.ValorPrevisto) }}</span>
-                                            <input type="text" id="prev-edit-{{ r.RendaId }}" class="form-control form-control-sm d-none text-end" value="{{ r.ValorPrevisto | formato_real }}">
-                                        </td>
-                                        <td class="text-end fw-bold text-success">
-                                            <span id="real-text-{{ r.RendaId }}">{{ dinheiro(r.ValorReal) }}</span>
-                                            <input type="text" id="real-edit-{{ r.RendaId }}" class="form-control form-control-sm d-none text-end" value="{{ r.ValorReal | formato_real }}">
-                                        </td>
-                                        <td class="text-end fw-bold text-primary">{{ dinheiro(r.ValorAReceber) }}</td>
-                                        <td class="text-center">
-                                            <div id="acoes-padrao-{{ r.RendaId }}">
-                                                <button class="btn btn-sm btn-outline-primary border-0" onclick="iniciarEdicaoRenda({{ r.RendaId }})" title="Editar">
-                                                    <i class="bi bi-pencil"></i>
-                                                </button>
-                                                <button class="btn btn-sm btn-outline-danger border-0" onclick="deletarRenda({{ r.RendaId }})" title="Excluir">
-                                                    <i class="bi bi-trash"></i>
-                                                </button>
-                                            </div>
-                                            <div id="acoes-edicao-{{ r.RendaId }}" class="d-none">
-                                                <button class="btn btn-sm btn-success" onclick="salvarEdicaoRenda({{ r.RendaId }})" title="Salvar">
-                                                    <i class="bi bi-check-lg"></i>
-                                                </button>
-                                                <button class="btn btn-sm btn-secondary" onclick="cancelarEdicaoRenda({{ r.RendaId }})" title="Cancelar">
-                                                    <i class="bi bi-x-lg"></i>
-                                                </button>
-                                            </div>
-                                        </td>
-                                        <td class="text-center">
-                                            {% if not r.Recebida %}
-                                                <form action="{{ url_for('financas.receber_renda', id=r.RendaId) }}" method="POST" class="d-flex justify-content-center gap-1">
-                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                    {% if carteiras %}
-                                                        <select name="carteira_id" class="form-select form-select-sm" style="max-width: 150px;" required>
-                                                            <option value="">Carteira...</option>
-                                                            {% for carteira in carteiras %}
-                                                                <option value="{{ carteira.CarteiraId }}" {% if r.CarteiraId == carteira.CarteiraId %}selected{% endif %}>{{ carteira.Nome }}</option>
-                                                            {% endfor %}
-                                                        </select>
-                                                    {% endif %}
-                                                    <button type="submit" class="btn btn-sm btn-outline-success border-0" title="Marcar como recebido">
-                                                        <i class="bi bi-check-circle-fill"></i>
-                                                    </button>
-                                                </form>
-                                            {% else %}
-                                                <span class="text-success me-2" title="Recebido"><i class="bi bi-check-all"></i></span>
-                                                <form action="{{ url_for('financas.reabrir_renda', id=r.RendaId) }}" method="POST" class="d-inline">
-                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                    <button type="submit" class="btn btn-sm btn-outline-warning border-0" title="Marcar como pendente">
-                                                        <i class="bi bi-arrow-counterclockwise"></i>
-                                                    </button>
-                                                </form>
-                                            {% endif %}
-                                        </td>
-                                    </tr>
-                                {% else %}
-                                    <tr>
-                                        <td colspan="8" class="text-center text-muted py-4">Nenhuma renda encontrada neste período.</td>
-                                    </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<script>
-const rendaRoutes = {
-    editar: "{{ url_for('financas.editar_renda', id=0) }}",
-    deletar: "{{ url_for('financas.deletar_renda', id=0) }}"
-};
-
-function atualizarOpcoesRecorrencia() {
-    const repetir = document.getElementById('rendaRecorrente');
-    const opcoes = document.getElementById('opcoesRecorrencia');
-    const periodicidade = document.getElementById('periodicidadeRecorrente');
-    const intervalo = document.getElementById('intervaloRecorrenteGrupo');
-
-    if (!repetir || !opcoes || !periodicidade || !intervalo) return;
-    opcoes.classList.toggle('d-none', !repetir.checked);
-    intervalo.classList.toggle('d-none', periodicidade.value !== 'personalizado');
-}
-
-document.getElementById('rendaRecorrente')?.addEventListener('change', atualizarOpcoesRecorrencia);
-document.getElementById('periodicidadeRecorrente')?.addEventListener('change', atualizarOpcoesRecorrencia);
-window.addEventListener('DOMContentLoaded', atualizarOpcoesRecorrencia);
-
-function rendaRouteWithId(template, id) {
-    return template.replace('/0', `/${id}`);
-}
-
-function iniciarEdicaoRenda(id) {
-    document.getElementById(`desc-text-${id}`).classList.add('d-none');
-    document.getElementById(`desc-edit-${id}`).classList.remove('d-none');
-    document.getElementById(`cat-text-${id}`).classList.add('d-none');
-    document.getElementById(`cat-edit-${id}`).classList.remove('d-none');
-    document.getElementById(`wallet-text-${id}`).classList.add('d-none');
-    document.getElementById(`wallet-edit-${id}`).classList.remove('d-none');
-    document.getElementById(`prev-text-${id}`).classList.add('d-none');
-    document.getElementById(`prev-edit-${id}`).classList.remove('d-none');
-    document.getElementById(`real-text-${id}`).classList.add('d-none');
-    document.getElementById(`real-edit-${id}`).classList.remove('d-none');
-
-    document.getElementById(`acoes-padrao-${id}`).classList.add('d-none');
-    document.getElementById(`acoes-edicao-${id}`).classList.remove('d-none');
-}
-
-function salvarEdicaoRenda(id) {
-    const payload = {
-        descricao: document.getElementById(`desc-edit-${id}`).value,
-        categoria_renda_id: document.getElementById(`cat-edit-${id}`).value,
-        carteira_id: document.getElementById(`wallet-edit-${id}`).value,
-        valor_previsto: document.getElementById(`prev-edit-${id}`).value,
-        valor_real: document.getElementById(`real-edit-${id}`).value
-    };
-
-    if (window.showLoading?.('Salvando...') === false) return;
-    fetch(rendaRouteWithId(rendaRoutes.editar, id), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': window.csrfToken
-        },
-        body: JSON.stringify(payload)
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) location.reload();
-        else {
-            window.hideLoading?.();
-            alert("Erro ao salvar: " + (data.message || "não foi possível atualizar a renda."));
-        }
-    })
-    .catch(error => {
-        window.hideLoading?.();
-        console.error('Erro ao salvar renda:', error);
-        alert('Não foi possível salvar a renda. Tente novamente.');
-    });
-}
-
-function cancelarEdicaoRenda(id) {
-    location.reload();
-}
-
-function deletarRenda(id) {
-    if (!confirm("Tem certeza que deseja excluir esta renda?")) return;
-    if (window.showLoading?.('Excluindo...') === false) return;
-    fetch(rendaRouteWithId(rendaRoutes.deletar, id), {
-        method: 'POST',
-        headers: { 'X-CSRFToken': window.csrfToken }
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.success) document.getElementById(`linha-renda-${id}`).remove();
-        else alert("Erro ao excluir renda.");
-    })
-    .catch(error => {
-        console.error('Erro ao excluir renda:', error);
-        alert('Não foi possível excluir a renda. Tente novamente.');
-    })
-    .finally(() => window.hideLoading?.());
-}
-</script>
+{% block extras %}
+  {% if carteiras %}
+    {% call ui.modal('receber','Receber entrada','Confirmar recebimento') %}{{ entrada.carteira(true) }}{% endcall %}
+  {% endif %}
 {% endblock %}

@@ -1,0 +1,77 @@
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+
+{% macro campo(nome, label, tipo='text', valor='', classe='col-md-4') %}
+<div class="{{ classe }}">
+  <label class="d-block small fw-bold text-muted">{{ label }}
+    <input class="form-control mt-1" type="{{ tipo }}" name="{{ nome }}" value="{{ valor }}" {{ kwargs|xmlattr }}>
+  </label>
+</div>
+{% endmacro %}
+
+{% macro select(nome, label, opcoes, obrigatorio=false) %}
+<div class="col-md-4">
+  <label class="d-block small fw-bold text-muted">{{ label }}
+    <select class="form-select mt-1" name="{{ nome }}" {% if obrigatorio %}required{% endif %}>
+      {% for valor, texto in opcoes %}<option value="{{ valor }}">{{ texto|replace('Poupanca','Poupança') }}</option>{% endfor %}
+    </select>
+  </label>
+</div>
+{% endmacro %}
+
+{% macro cor() %}
+<div class="col-md-4">
+  <label class="small text-muted fw-bold">Cor
+    <input type="color" class="form-control form-control-color" name="cor_hex" value="{{ cor_padrao|default('#0d6efd') }}">
+  </label>
+  {% for cor in cores_sugeridas %}
+    <button type="button" class="btn rounded-circle border p-2" style="background:{{ cor }}" data-cor="{{ cor }}" aria-label="Usar {{ cor }}"></button>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro notas() %}
+<label class="col-md-8 small fw-bold text-muted">Observações<textarea name="observacoes" class="form-control mt-1" rows="2"></textarea></label>
+<label class="col-md-4"><input class="form-check-input me-2" type="checkbox" name="ativa" checked>Ativa</label>
+{% endmacro %}
+
+{% macro linha(nome, estado, filtros=[], valores=[], suave=false) -%}
+<tr data-nome="{{ nome }}" data-estado="{{ estado }}" data-filtros='{{ filtros|tojson }}' data-valores='{{ valores|tojson }}' class="{{ 'inativa' if suave }}">
+{%- endmacro %}
+
+{% macro badge(texto, cor=None) %}<span class="badge categoria" style="--cor:{{ cor or '#0d6efd' }}">{{ texto }}</span>{% endmacro %}
+{% macro status(ativo, sim='Ativa', nao='Inativa') %}<span class="badge rounded-pill text-bg-{{ 'success' if ativo else 'secondary' }}">{{ sim if ativo else nao }}</span>{% endmacro %}
+{% macro dinheiro(valor) %}R$ {{ (valor or 0)|formato_real }}{% endmacro %}
+{% macro data(d) %}{{ d.strftime('%d/%m/%Y') if d else '—' }}{% endmacro %}
+
+{% macro abrir(url, dados, nome, alvo='editar', icone='pencil', titulo='Editar') %}
+<button type="button" class="btn btn-sm btn-outline-primary" title="{{ titulo }}" aria-label="{{ titulo }} {{ nome }}"
+        data-bs-toggle="modal" data-bs-target="#{{ alvo }}" data-url="{{ url }}" data-campos='{{ dados|tojson }}'><i class="bi bi-{{ icone }}"></i></button>
+{% endmacro %}
+
+{% macro excluir(url, mensagem, nome, desativar=false, ajax=false) %}
+{% set titulo = 'Desativar' if desativar else 'Excluir' %}
+<form method="post" action="{{ url }}" class="d-inline" data-loading-text="{{ titulo }}…" {% if ajax %}data-json{% endif %}
+      data-pergunta="{{ mensagem }}" onsubmit="return confirm(this.dataset.pergunta)">
+  {{ csrf() }}
+  <button class="btn btn-sm btn-outline-danger" title="{{ titulo }}" aria-label="{{ titulo }} {{ nome }}"><i class="bi bi-{{ 'pause-circle' if desativar else 'trash' }}"></i></button>
+</form>
+{% endmacro %}
+
+{% macro modal(id, titulo, salvar, ajax=false) %}
+<div class="modal fade finance-modal" id="{{ id }}" tabindex="-1" aria-labelledby="{{ id }}Titulo" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <form method="post" class="modal-content" {% if ajax %}data-json{% endif %}>
+      {{ csrf() }}
+      <div class="modal-header">
+        <h5 class="modal-title" id="{{ id }}Titulo">{{ titulo }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+      </div>
+      <div class="modal-body"><div class="row g-3">{{ caller() }}</div></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+        <button class="btn btn-primary">{{ salvar }}</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endmacro %}

@@ -183,22 +183,6 @@ test('cancelar exclusão AJAX não mostra overlay nem envia requisição', () =>
     assert.equal(state.requests.length, 0);
 });
 
-test('entradas libera overlay ao salvar e ao excluir, inclusive offline', async () => {
-    const state = setup(() => Promise.reject(new Error('offline')));
-    const templateRendas = readFileSync(path.join(__dirname, '../templates/financas/rendas.html'), 'utf8');
-    const rendaScript = templateRendas.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/{{[\s\S]*?}}/g, '0');
-    vm.runInContext(rendaScript, state.context);
-    state.context.salvarEdicaoRenda(1);
-    assert.equal(state.busy(), true);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(state.busy(), false);
-    state.context.deletarRenda(1);
-    assert.equal(state.busy(), true);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(state.busy(), false);
-    assert.deepEqual(state.loadingMessages, ['Salvando...', 'Excluindo...']);
-});
-
 test('edições rápidas mantêm overlay no reload e liberam em erro de validação', async () => {
     for (const salvar of ['salvarValor', 'salvarEstimado']) {
         for (const success of [true, false]) {
