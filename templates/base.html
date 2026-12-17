@@ -489,12 +489,16 @@
                     <div class="app-nav-section">
                         <span class="app-nav-title">Administra&ccedil;&atilde;o</span>
                         <div class="app-nav-list">
-                            <a class="app-nav-link {{ 'active' if endpoint.startswith('sistema_admin.') else '' }}" href="{{ url_for('sistema_admin.index') }}">
+                            <a class="app-nav-link {{ 'active' if endpoint.startswith('sistema_admin.') and endpoint != 'sistema_admin.uso' else '' }}" href="{{ url_for('sistema_admin.index') }}">
                                 <i class="bi bi-shield-lock"></i>
                                 <span class="app-nav-copy">
                                     <strong>Sistema</strong>
                                     <small>Usu&aacute;rios, m&oacute;dulos e logs</small>
                                 </span>
+                            </a>
+                            <a class="app-nav-link {{ 'active' if endpoint == 'sistema_admin.uso' else '' }}" href="{{ url_for('sistema_admin.uso') }}">
+                                <i class="bi bi-bar-chart"></i>
+                                <span class="app-nav-copy"><strong>Uso do sistema</strong><small>Acessos e adoção</small></span>
                             </a>
                         </div>
                     </div>

@@ -1,0 +1,126 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="finance-page finance-list usage-page py-4">
+  <div class="container-fluid">
+    <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+      <div>
+        <span class="admin-kicker">Administração</span>
+        <h1 class="h2 fw-bold text-dark mb-1">Uso do sistema</h1>
+        <p class="text-muted mb-0">Acessos em horário de São Paulo e adoção com base nos registros existentes.</p>
+      </div>
+      <a href="{{ url_for('sistema_admin.index') }}" class="btn btn-outline-primary fw-bold">
+        <i class="bi bi-arrow-left me-1"></i>Voltar à administração
+      </a>
+    </header>
+
+    <div class="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
+      {% for titulo, valor, icone in [
+          ('Total de usuários', usuarios|length, 'people'),
+          ('Ativos nos últimos 7 dias', ativos7, 'calendar-week'),
+          ('Ativos nos últimos 30 dias', ativos30, 'calendar-month'),
+          ('Usuários sem uso', sem_uso, 'person-dash'),
+          ('Módulo mais utilizado', lider, 'bar-chart')] %}
+        <div class="col {{ 'col-12' if loop.last }}">
+          <div class="finance-card bg-white h-100 p-3">
+            <div class="small text-muted"><i class="bi bi-{{ icone }} text-primary me-1"></i>{{ titulo }}</div>
+            <div class="fw-bold text-dark mt-2 {{ 'fs-6' if loop.last else 'fs-3' }}">{{ valor }}</div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    <section class="finance-card bg-white mb-4">
+      <div class="p-3 border-bottom">
+        <h2 class="h6 fw-bold mb-1">Adoção por módulo</h2>
+        <div class="small text-muted">Cada usuário conta uma vez por módulo. Em caso de empate, prevalece o número de registros.</div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-finance table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Módulo</th><th class="text-end">Usuários</th><th>Participação</th><th class="text-end pe-3">Registros</th></tr></thead>
+          <tbody>
+            {% for m in modulos %}
+              <tr>
+                <td class="fw-semibold">{{ m.nome }}</td>
+                <td class="text-end">{{ m.usuarios }}</td>
+                <td class="usage-share">
+                  <div class="d-flex gap-2 align-items-center">
+                    <div class="progress flex-grow-1" aria-hidden="true">
+                      <div class="progress-bar rounded-pill" style="width: {{ m.percentual }}%"></div>
+                    </div>
+                    <span class="small text-end">{{ '%.1f'|format(m.percentual)|replace('.', ',') }}%</span>
+                  </div>
+                </td>
+                <td>{{ m.registros }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="finance-card bg-white">
+      <div class="p-3 border-bottom">
+        <h2 class="h6 fw-bold mb-1">Atividade por usuário <span class="badge text-bg-light ms-1" id="contadorUso" aria-live="polite">{{ usuarios|length }}</span></h2>
+        <div class="small text-muted">O filtro Ativos inclui acessos nos últimos 7 dias e os recentes, de até 30 dias. Sem uso indica ausência de registros, mesmo com login recente.</div>
+      </div>
+      <div class="d-flex flex-wrap gap-2 p-3 align-items-center">
+        <input type="search" class="form-control flex-fill w-auto" id="buscaUso" placeholder="Buscar por nome ou e-mail" aria-label="Buscar por nome ou e-mail">
+        <div class="d-flex flex-wrap gap-1" role="group" aria-label="Atividade">
+          {% for valor, nome in [('todos','Todos'),('ativos','Ativos'),('inativos','Inativos / Sem uso')] %}
+            <input type="radio" class="btn-check" name="filtroUso" id="uso-{{ valor }}" value="{{ valor }}" {% if loop.first %}checked{% endif %}>
+            <label class="btn btn-sm btn-outline-primary rounded-pill px-3" for="uso-{{ valor }}">{{ nome }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-finance table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Usuário</th><th>Cadastro</th><th>Último acesso</th><th>Módulos usados</th><th class="text-end pe-3">Status</th></tr></thead>
+          <tbody>
+            {% for u in usuarios %}
+              <tr data-status-uso="{{ u.status }}" data-sem-uso="{{ 0 if u.usados else 1 }}">
+                <td class="descricao"><strong>{{ u.nome }}</strong><div class="small text-muted">{{ u.email or 'E-mail não informado' }}</div></td>
+                <td>{{ u.cadastro.strftime('%d/%m/%Y') if u.cadastro else 'Não informado' }}</td>
+                <td>{{ u.acesso.strftime('%d/%m/%Y %H:%M') if u.acesso else 'Nunca' }}</td>
+                <td>
+                  <div class="d-flex flex-wrap gap-1 usage-modules">
+                    {% for sigla, nome, quantidade in u.usados %}
+                      <span class="badge bg-primary-subtle text-primary-emphasis" title="{{ nome }}">{{ sigla }}: {{ quantidade }}</span>
+                    {% else %}<span class="badge text-bg-light">Sem uso</span>{% endfor %}
+                  </div>
+                </td>
+                <td><span class="badge rounded-pill text-bg-{{ {'Ativo':'success','Recente':'primary','Inativo':'secondary'}[u.status] }}">{{ u.status }}</span></td>
+              </tr>
+            {% endfor %}
+            <tr id="usoVazio" {% if usuarios %}hidden{% endif %}><td colspan="5" class="text-center text-muted py-4">Nenhum usuário encontrado.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+(() => {
+    const busca = document.getElementById('buscaUso');
+    const normalizar = valor => valor.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+    const itens = Array.from(document.querySelectorAll('[data-status-uso]'), linha => ({
+        linha, texto: normalizar(linha.cells[0].textContent),
+        inativo: linha.dataset.statusUso === 'Inativo', semUso: linha.dataset.semUso === '1'
+    }));
+    function filtrar() {
+        const termo = normalizar(busca.value);
+        const filtro = document.querySelector('[name="filtroUso"]:checked').value;
+        let quantidade = 0;
+        for (const item of itens) {
+            const corresponde = filtro === 'todos' || (filtro === 'ativos' ? !item.inativo : item.inativo || item.semUso);
+            item.linha.hidden = !corresponde || !item.texto.includes(termo);
+            if (!item.linha.hidden) quantidade++;
+        }
+        document.getElementById('contadorUso').textContent = quantidade;
+        document.getElementById('usoVazio').hidden = quantidade > 0;
+    }
+    busca.addEventListener('input', filtrar);
+    document.querySelectorAll('[name="filtroUso"]').forEach(radio => radio.addEventListener('change', filtrar));
+    filtrar();
+})();
+</script>
+{% endblock %}

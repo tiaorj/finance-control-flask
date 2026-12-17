@@ -1,9 +1,10 @@
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, make_response, redirect, render_template, request, url_for
 from flask_login import current_user
 
 from database import get_db_cursor
 from helpers.admin_auth import admin_required
 from helpers.modulos import modulo_habilitado
+from helpers.uso_sistema import consultar_uso, resumo_uso
 
 
 ADMIN_MODULE_CODES = {'admin', 'sistema_admin', 'system_admin', 'administracao'}
@@ -23,6 +24,12 @@ sistema_admin_bp = Blueprint(
 @admin_required
 def index():
     cards = [
+        {
+            'titulo': 'Uso do sistema',
+            'descricao': 'Acompanhe acessos e adoção dos módulos.',
+            'icone': 'bi-bar-chart',
+            'url': url_for('sistema_admin.uso'),
+        },
         {
             'titulo': 'Usu&aacute;rios',
             'descricao': 'Gerencie contas, perfis administrativos e acessos.',
@@ -49,6 +56,17 @@ def index():
         },
     ]
     return render_template('sistema_admin/index.html', cards=cards)
+
+
+@sistema_admin_bp.get('/uso')
+@admin_required
+def uso():
+    with get_db_cursor() as cursor:
+        linhas = consultar_uso(cursor)
+    resposta = make_response(render_template('sistema_admin/uso.html', **resumo_uso(linhas)))
+    resposta.cache_control.no_store = True
+    resposta.cache_control.private = True
+    return resposta
 
 
 def _coluna_is_admin_existe(cursor):
