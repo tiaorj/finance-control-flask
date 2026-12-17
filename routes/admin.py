@@ -1,5 +1,6 @@
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash
 from database import get_db_cursor
+from helpers.modulos import modulo_habilitado
 from flask_login import UserMixin, current_user, login_required, login_user, logout_user
 from werkzeug.security import check_password_hash, generate_password_hash
 from datetime import datetime
@@ -57,8 +58,12 @@ def safe_next_url(target):
     return None
 
 
+def modulos_disponiveis():
+    return [modulo for modulo in MODULOS_CADASTRO if modulo_habilitado(modulo['codigo'])]
+
+
 def ativar_modulos_usuario(cursor, usuario_id, codigos):
-    codigos_validos = {modulo['codigo'] for modulo in MODULOS_CADASTRO}
+    codigos_validos = {modulo['codigo'] for modulo in modulos_disponiveis()}
     codigos_selecionados = [codigo for codigo in codigos if codigo in codigos_validos]
     if not codigos_selecionados:
         codigos_selecionados = ['finance']
@@ -160,7 +165,7 @@ def cadastro():
         flash('Conta criada com sucesso. Bem-vindo à plataforma!', 'success')
         return redirect(url_for('financas.dashboard'))
 
-    return render_template('admin/cadastro.html', modulos_cadastro=MODULOS_CADASTRO)
+    return render_template('admin/cadastro.html', modulos_cadastro=modulos_disponiveis())
 
 @admin_bp.route('/logout')
 def logout():

@@ -1,8 +1,9 @@
 from datetime import date, datetime
 
-from flask import Blueprint, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user
 
+from commands.notificacoes import enviar_resumos
 from database import get_db_cursor
 
 
@@ -58,6 +59,21 @@ def exigir_login():
 @agenda_bp.route('', strict_slashes=False)
 def calendario():
     return render_template('agenda/calendario.html')
+
+
+@agenda_bp.post('/enviar-resumo')
+def enviar_resumo():
+    resultado = enviar_resumos(usuario_atual_id())
+    mensagens = {
+        'enviado': ('Resumo enviado ao seu e-mail cadastrado.', 'success'),
+        'duplicado': ('O resumo de hoje já foi solicitado. Não haverá novo envio hoje.', 'info'),
+        'smtp': ('SMTP não configurado ou envio de e-mail desabilitado.', 'warning'),
+        'sem_email': ('Cadastre um e-mail válido para receber o resumo.', 'warning'),
+        'incerto': ('O servidor não confirmou a entrega. Confira sua caixa de entrada antes de solicitar suporte.', 'warning'),
+        'erro': ('Não foi possível enviar o resumo. Verifique a configuração com o administrador.', 'danger'),
+    }
+    flash(*mensagens[next(iter(resultado))])
+    return redirect(url_for('agenda.calendario'))
 
 
 @agenda_bp.route('/eventos')

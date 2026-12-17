@@ -3,6 +3,7 @@ from flask_login import current_user
 
 from database import get_db_cursor
 from helpers.admin_auth import admin_required
+from helpers.modulos import modulo_habilitado
 
 
 ADMIN_MODULE_CODES = {'admin', 'sistema_admin', 'system_admin', 'administracao'}
@@ -188,7 +189,8 @@ def usuarios():
         """)
         modulos_por_usuario = {}
         for item in cursor.fetchall():
-            modulos_por_usuario.setdefault(item.UsuarioId, []).append(item)
+            if modulo_habilitado(item.Codigo):
+                modulos_por_usuario.setdefault(item.UsuarioId, []).append(item)
 
     return render_template(
         'sistema_admin/usuarios.html',
@@ -220,7 +222,8 @@ def usuario_modulos(usuario_id):
             FROM dbo.APP_Modulos
             ORDER BY Nome
         """)
-        modulos = cursor.fetchall()
+        # Não sobrescrever permissões de módulos ocultos ao salvar o formulário.
+        modulos = [m for m in cursor.fetchall() if modulo_habilitado(m.Codigo)]
 
         if request.method == 'POST':
             modulos_selecionados = {

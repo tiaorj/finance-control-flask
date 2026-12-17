@@ -1,6 +1,7 @@
 import atexit
 import os
 from zoneinfo import ZoneInfo
+from commands.notificacoes import enviar_resumos
 
 
 def scheduler_habilitado(app):
@@ -21,15 +22,10 @@ def processo_reloader_principal(app):
 
 def executar_comando_resumo_diario(app):
     with app.app_context():
-        comando = app.cli.commands.get('enviar-resumo-diario')
-        if not comando:
-            app.logger.error("Comando enviar-resumo-diario nao registrado.")
-            return
-
         try:
-            comando.callback()
-        except Exception:
-            app.logger.exception("Erro ao executar envio diario agendado.")
+            enviar_resumos()
+        except Exception as exc:
+            app.logger.error("Agenda: falha no job diário tipo=%s", type(exc).__name__)
 
 
 def configurar_scheduler(app):
@@ -46,11 +42,19 @@ def configurar_scheduler(app):
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
 
+    try:
+        hora = int(os.getenv('AGENDA_ALERT_HOUR', '8'))
+        if not 0 <= hora <= 23:
+            raise ValueError
+    except ValueError:
+        app.logger.error('AGENDA_ALERT_HOUR inválida. Use 0 a 23. Scheduler desabilitado.')
+        return None
+
     timezone = ZoneInfo('America/Sao_Paulo')
     scheduler = BackgroundScheduler(timezone=timezone)
     scheduler.add_job(
         executar_comando_resumo_diario,
-        trigger=CronTrigger(hour=8, minute=0, timezone=timezone),
+        trigger=CronTrigger(hour=hora, minute=0, timezone=timezone),
         args=[app],
         id='enviar_resumo_diario',
         name='Enviar resumo diario por e-mail',
@@ -67,5 +71,5 @@ def configurar_scheduler(app):
             scheduler.shutdown(wait=False)
 
     atexit.register(encerrar_scheduler)
-    app.logger.info("Scheduler iniciado com envio diario as 08:00.")
+    app.logger.info("Agenda: envio diário às %02d:00 em São Paulo.", hora)
     return scheduler

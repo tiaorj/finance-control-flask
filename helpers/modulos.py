@@ -1,7 +1,12 @@
-from flask import has_request_context
+from flask import current_app, has_request_context
 from flask_login import current_user
 
 from database import get_db_cursor
+
+
+def modulo_habilitado(codigo):
+    return (codigo.strip().lower() != 'careers'
+            or current_app.config.get('ENABLE_CURRICULO_MODULE', False))
 
 
 def _tabelas_modulos_existem(cursor):
@@ -18,6 +23,9 @@ def usuario_tem_modulo(codigo):
     """Retorna se o usuario atual tem acesso ativo ao modulo informado."""
     if not codigo or not has_request_context():
         return True
+
+    if not modulo_habilitado(codigo):
+        return False
 
     if not current_user.is_authenticated:
         return True

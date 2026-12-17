@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 class Config:
+    ENABLE_CURRICULO_MODULE = os.getenv('ENABLE_CURRICULO_MODULE', 'false').strip().lower() == 'true'
     APP_URL = os.getenv('APP_URL', 'https://financeiro.directti.dev.br')
     # Seguranca
     SECRET_KEY = os.getenv('FLASK_SECRET_KEY')

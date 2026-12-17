@@ -1,4 +1,5 @@
-from flask import Flask, jsonify
+from flask import Flask, abort, jsonify, request
+from posixpath import normpath
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_login import LoginManager
 from flask_mail import Mail
@@ -26,7 +27,7 @@ from routes.agenda import agenda_bp
 from routes.sistema_admin import sistema_admin_bp
 from commands.notificacoes import registrar_comandos
 from helpers.admin_auth import usuario_eh_admin
-from helpers.modulos import usuario_tem_modulo
+from helpers.modulos import modulo_habilitado, usuario_tem_modulo
 from scheduler import configurar_scheduler
 
 load_dotenv()
@@ -41,6 +42,30 @@ def split_techs(value):
     return [t.strip() for t in value.split(',')]
 
 app.config.from_object(Config)
+
+CURRICULO_BLUEPRINTS = {
+    curriculo_bp.name, projetos_bp.name, experiencias_bp.name, formacao_bp.name,
+    habilidades_bp.name, certificacoes_bp.name,
+}
+CURRICULO_ENDPOINTS = {
+    'empresa.projetos', 'admin.editar_experiencia',
+    'admin.adicionar_conquista', 'admin.excluir_conquista',
+}
+
+
+@app.before_request
+def proteger_curriculo():
+    # Inclui as rotas legadas em blueprints compartilhados, antes do CSRF.
+    if modulo_habilitado('careers'):
+        return
+    if request.blueprint in CURRICULO_BLUEPRINTS or request.endpoint in CURRICULO_ENDPOINTS:
+        abort(404)
+    if request.endpoint == 'static':
+        arquivo = normpath(request.view_args['filename']).casefold()
+        if arquivo.startswith('uploads/curriculos/'):
+            abort(404)
+
+
 csrf = CSRFProtect(app)
 
 login_manager = LoginManager()
@@ -98,6 +123,7 @@ INFO_BASE = {
 @app.context_processor
 def inject_info():
     return dict(
+        curriculo_enabled=modulo_habilitado('careers'),
         INFO_BASE=INFO_BASE,
         usuario_tem_modulo=usuario_tem_modulo,
         usuario_eh_admin=usuario_eh_admin,
@@ -126,4 +152,4 @@ def formato_real(valor):
     return v.replace(',', 'v').replace('.', ',').replace('v', '.')
     
 if __name__ == "__main__":
-    app.run(debug=app.config.get('DEBUG', False), use_reloader=True)
+    app.run(debug=app.debug, use_reloader=app.debug)

@@ -14,7 +14,9 @@
 
     <div class="text-center mt-5">
         <p class="lead fs-4 opacity-75">Consultoria Especializada em Arquitetura de Software e Engenharia de Dados</p>
-        <a href="/sobre" class="btn btn-dark btn-lg px-5 rounded-pill">Ver Currículo Especialista</a>
+        {% if curriculo_enabled %}
+        <a href="{{ url_for('curriculo.especialista') }}" class="btn btn-dark btn-lg px-5 rounded-pill">Ver Currículo Especialista</a>
+        {% endif %}
     </div>
 
 <div class="container py-5 mt-4">

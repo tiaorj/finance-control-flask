@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {% if request.endpoint == 'main.index' %}
+    {% if not curriculo_enabled or request.endpoint == 'main.index' %}
     <title>Finance Control | Controle Financeiro Pessoal</title>
     <meta name="description" content="Organize entradas, despesas, carteiras, assinaturas recorrentes e metas financeiras em um só lugar, sem depender de planilhas.">
     <meta property="og:title" content="Finance Control | Controle Financeiro Pessoal">
@@ -283,7 +283,7 @@
 </head>
 <body>
     {% set endpoint = request.endpoint or '' %}
-    {% set usa_curriculo = session.get('usa_curriculo', True) %}
+    {% set usa_curriculo = curriculo_enabled and session.get('usa_curriculo', True) %}
     {% set financeiro_config_ativo = endpoint in ['financas.adicionar_gasto', 'financas.categorias', 'financas.categorias_rendas'] %}
     {% set curriculo_admin_ativo = usa_curriculo and (endpoint.startswith('projetos_admin.') or (endpoint.startswith('experiencias_admin.') and endpoint != 'experiencias_admin.trajetoria_publica') or endpoint == 'admin.editar_experiencia' or endpoint.startswith('formacao_admin.') or endpoint.startswith('habilidades_admin.') or endpoint.startswith('certificacoes_admin.')) %}
     {% set admin_menu_ativo = endpoint.startswith('dashboard.') or endpoint.startswith('sistema_admin.') or endpoint.startswith('financas.') or endpoint.startswith('assinaturas.') or endpoint.startswith('metas.') or endpoint.startswith('agenda.') or endpoint.startswith('tarefas.') or endpoint.startswith('veiculos.') or endpoint.startswith('garantias.') or (usa_curriculo and (endpoint.startswith('projetos_admin.') or (endpoint.startswith('experiencias_admin.') and endpoint != 'experiencias_admin.trajetoria_publica') or endpoint == 'admin.editar_experiencia' or endpoint.startswith('formacao_admin.') or endpoint.startswith('habilidades_admin.') or endpoint.startswith('certificacoes_admin.') or endpoint.startswith('curriculo.'))) %}
@@ -444,7 +444,7 @@
                     </div>
                 {% endif %}
 
-                {% if usuario_tem_modulo('careers') %}
+                {% if curriculo_enabled and usuario_tem_modulo('careers') %}
                     <div class="app-nav-section">
                         <span class="app-nav-title">Perfil profissional</span>
                         <div class="app-nav-list">
@@ -570,7 +570,7 @@
 
     <footer class="bg-dark text-white-50 py-4 mt-5 border-top border-secondary">
         <div class="container text-center">
-            {% if endpoint == 'main.index' %}
+            {% if not curriculo_enabled or endpoint == 'main.index' %}
             <p class="small mb-0 text-uppercase fw-bold">Finance Control — Controle Financeiro Pessoal</p>
             <small>Suas finanças, contas e metas em um só lugar &copy; 2026</small>
             {% else %}

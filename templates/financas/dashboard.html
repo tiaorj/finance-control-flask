@@ -22,6 +22,21 @@
 </button>
 {%- endmacro %}
 
+{% macro status_lancamento(l) %}
+{% if l.Pago %}
+    <span class="text-success fw-bold lancamento-status-pill"><i class="bi bi-check-circle-fill"></i>Pago</span>
+    {% if l.CarteiraNome %}
+        <div class="small mt-1">
+            <span class="badge rounded-pill" style="background-color: {{ l.CarteiraCorHex or '#6c757d' }};">
+                {{ l.CarteiraNome }}
+            </span>
+        </div>
+    {% endif %}
+{% else %}
+    <span class="lancamento-status-pill fw-bold bg-warning-subtle text-warning-emphasis rounded-pill px-2 py-1"><i class="bi bi-clock-history"></i>Pendente</span>
+{% endif %}
+{% endmacro %}
+
 {% block content %}
 <style>
     .finance-page {
@@ -271,13 +286,6 @@
 
     .touch-btn {
         min-height: 44px;
-    }
-
-    .baixa-modal-summary {
-        background: #f8fafc;
-        border: 1px solid rgba(15, 23, 42, 0.08);
-        border-radius: 8px;
-        padding: .9rem;
     }
 
     .edit-lancamento-modal .form-label {
@@ -675,29 +683,7 @@
                                     </div>
                                 </td>
                                 <td class="text-center" id="status-container-{{ l.LancamentoId }}">
-                                    {% if l.Pago %}
-                                        <span class="text-success fw-bold lancamento-status-pill"><i class="bi bi-check-circle-fill"></i>Pago</span>
-                                        {% if l.CarteiraNome %}
-                                            <div class="small mt-1">
-                                                <span class="badge rounded-pill" style="background-color: {{ l.CarteiraCorHex or '#6c757d' }};">
-                                                    {{ l.CarteiraNome }}
-                                                </span>
-                                            </div>
-                                        {% endif %}
-                                    {% else %}
-                                        <div class="d-flex flex-column gap-1 align-items-center">
-                                            <button
-                                                type="button"
-                                                class="btn btn-sm btn-primary fw-bold"
-                                                onclick="abrirModalBaixa(
-                                                    {{ l.LancamentoId }},
-                                                    {{ l.Descricao|tojson }},
-                                                    '{{ (l.ValorEstimado or 0) | formato_real }}'
-                                                )">
-                                                <i class="bi bi-check-circle me-1"></i>Baixar
-                                            </button>
-                                        </div>
-                                    {% endif %}
+                                    {{ status_lancamento(l) }}
                                 </td>
                                 <td class="text-center">
                                     <div class="lancamento-row-actions">
@@ -750,18 +736,7 @@
                                 <div class="lancamento-card-metric">
                                     <div class="lancamento-field-label">Status</div>
                                     <div class="lancamento-field-value">
-                                        {% if l.Pago %}
-                                            <span class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>Pago</span>
-                                            {% if l.CarteiraNome %}
-                                                <div class="small mt-1">
-                                                    <span class="badge rounded-pill" style="background-color: {{ l.CarteiraCorHex or '#6c757d' }};">
-                                                        {{ l.CarteiraNome }}
-                                                    </span>
-                                                </div>
-                                            {% endif %}
-                                        {% else %}
-                                            <span class="text-danger fw-bold"><i class="bi bi-clock-history me-1"></i>Em aberto</span>
-                                        {% endif %}
+                                        {{ status_lancamento(l) }}
                                     </div>
                                 </div>
                                 <div class="lancamento-card-metric">
@@ -822,18 +797,6 @@
 
                             <div class="lancamento-actions">
                                 {{ botao_editar_lancamento(l, 'btn btn-outline-primary fw-bold touch-btn', 'Editar') }}
-                                {% if not l.Pago %}
-                                    <button
-                                        type="button"
-                                        onclick="abrirModalBaixa(
-                                            {{ l.LancamentoId }},
-                                            {{ l.Descricao|tojson }},
-                                            '{{ (l.ValorEstimado or 0) | formato_real }}'
-                                        )"
-                                        class="btn btn-primary fw-bold touch-btn">
-                                        <i class="bi bi-check-circle me-1"></i>Baixar
-                                    </button>
-                                {% endif %}
                                 <button type="button" class="btn btn-outline-danger fw-bold touch-btn" onclick="deletarGasto({{ l.LancamentoId }})">
                                     <i class="bi bi-trash me-1"></i>Excluir
                                 </button>
@@ -1145,78 +1108,11 @@
     </div>
 </div>
 
-<div class="modal fade" id="modalBaixa" tabindex="-1" aria-labelledby="modalBaixaLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <form id="formBaixa" onsubmit="event.preventDefault(); confirmarBaixa();">
-                <div class="modal-header">
-                    <div>
-                        <h5 class="modal-title fw-bold" id="modalBaixaLabel">Confirmar pagamento</h5>
-                        <div class="text-muted small">Informe os dados da baixa deste lan&ccedil;amento.</div>
-                    </div>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
-                </div>
-                <div class="modal-body">
-                    <div class="baixa-modal-summary mb-3">
-                        <div class="metric-label">Descri&ccedil;&atilde;o</div>
-                        <div id="baixaDescricao" class="fw-bold text-dark mt-1">-</div>
-                        <div class="metric-label mt-3">Valor estimado</div>
-                        <div id="baixaValorEstimado" class="fw-bold text-danger mt-1">R$ 0,00</div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="baixaCarteiraId" class="form-label fw-bold">Carteira de pagamento</label>
-                        <select id="baixaCarteiraId"
-                                class="form-select"
-                                data-has-carteiras="{% if carteiras %}1{% else %}0{% endif %}"
-                                {% if not carteiras %}disabled{% endif %}>
-                            {% if carteiras %}
-                                <option value="">Selecione a carteira...</option>
-                                {% for carteira in carteiras %}
-                                    <option value="{{ carteira.CarteiraId }}">{{ carteira.Nome }}</option>
-                                {% endfor %}
-                            {% else %}
-                                <option value="">Nenhuma carteira cadastrada</option>
-                            {% endif %}
-                        </select>
-                    </div>
-
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <label for="baixaValorReal" class="form-label fw-bold">Valor pago</label>
-                            <div class="input-group">
-                                <span class="input-group-text">R$</span>
-                                <input type="text"
-                                       id="baixaValorReal"
-                                       class="form-control"
-                                       inputmode="decimal"
-                                       placeholder="0,00"
-                                       required>
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <label for="baixaDataPagamento" class="form-label fw-bold">Data do pagamento</label>
-                            <input type="date" id="baixaDataPagamento" class="form-control" required>
-                        </div>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" id="btnConfirmarBaixa" class="btn btn-danger fw-bold">
-                        <i class="bi bi-check-circle me-1"></i>Confirmar pagamento
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
 <script>
 const financeRoutes = {
     adicionarGasto: "{{ url_for('financas.adicionar_gasto') }}",
     deletarGasto: "{{ url_for('financas.deletar_gasto', id=0) }}",
     editarGasto: "{{ url_for('financas.editar_gasto', id=0) }}",
-    baixarGasto: "{{ url_for('financas.baixar_gasto', id=0) }}",
     atualizarEstimado: "{{ url_for('financas.atualizar_valor_estimado', id=0) }}",
     atualizarReal: "{{ url_for('financas.atualizar_valor_real', id=0) }}"
 };
@@ -1590,12 +1486,6 @@ function deletarGasto(id) {
     });
 }
 
-function dataHojeParaInput() {
-    const hoje = new Date();
-    hoje.setMinutes(hoje.getMinutes() - hoje.getTimezoneOffset());
-    return hoje.toISOString().slice(0, 10);
-}
-
 function parseMoneyBR(valor) {
     const normalizado = String(valor || '')
         .replace(/\s/g, '')
@@ -1603,136 +1493,6 @@ function parseMoneyBR(valor) {
         .replace(',', '.')
         .replace(/[^\d.-]/g, '');
     return Number(normalizado);
-}
-
-function abrirModalBaixa(lancamentoId, descricao, valorEstimado) {
-    const modalEl = document.getElementById('modalBaixa');
-    if (!modalEl || typeof bootstrap === 'undefined') return;
-
-    modalEl.dataset.lancamentoId = lancamentoId;
-
-    document.getElementById('baixaDescricao').textContent = descricao || '-';
-    document.getElementById('baixaValorEstimado').textContent = `R$ ${valorEstimado || '0,00'}`;
-    document.getElementById('baixaValorReal').value = valorEstimado || '0,00';
-    document.getElementById('baixaDataPagamento').value = dataHojeParaInput();
-
-    const carteiraSelect = document.getElementById('baixaCarteiraId');
-    if (carteiraSelect) {
-        carteiraSelect.value = '';
-    }
-
-    bootstrap.Modal.getOrCreateInstance(modalEl).show();
-}
-
-function confirmarBaixa() {
-    const modalEl = document.getElementById('modalBaixa');
-    const id = modalEl?.dataset.lancamentoId;
-    const carteiraSelect = document.getElementById('baixaCarteiraId');
-    const valorRealInput = document.getElementById('baixaValorReal');
-    const dataPagamentoInput = document.getElementById('baixaDataPagamento');
-    const botaoConfirmar = document.getElementById('btnConfirmarBaixa');
-
-    if (!id) {
-        alert("Lancamento nao identificado.");
-        return;
-    }
-
-    const carteiraId = carteiraSelect?.value || null;
-    const valorReal = valorRealInput?.value.trim();
-    const dataPagamento = dataPagamentoInput?.value;
-
-    if (carteiraSelect?.dataset.hasCarteiras === '1' && !carteiraId) {
-        alert("Selecione a carteira usada no pagamento.");
-        carteiraSelect.focus();
-        return;
-    }
-
-    if (!valorReal) {
-        alert("Informe o valor pago.");
-        valorRealInput.focus();
-        return;
-    }
-
-    if (!Number.isFinite(parseMoneyBR(valorReal)) || parseMoneyBR(valorReal) <= 0) {
-        alert("Informe um valor pago maior que zero.");
-        valorRealInput.focus();
-        return;
-    }
-
-    if (!dataPagamento) {
-        alert("Informe a data do pagamento.");
-        dataPagamentoInput.focus();
-        return;
-    }
-
-    if (window.showLoading?.('Processando pagamento...') === false) return;
-    botaoConfirmar.disabled = true;
-    botaoConfirmar.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Confirmando...';
-
-    fetch(routeWithId(financeRoutes.baixarGasto, id), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': window.csrfToken
-        },
-        body: JSON.stringify({
-            carteira_id: carteiraId,
-            valor_real: valorReal,
-            data_pagamento: dataPagamento
-        })
-    })
-    .then(async response => {
-        let data = {};
-        try {
-            data = await response.json();
-        } catch (error) {
-            data = {};
-        }
-
-        if (response.ok && data.success !== false) {
-            return data;
-        }
-
-        alert(data.message || "Erro ao processar a baixa no servidor.");
-        throw new Error('baixa-failed');
-    })
-    .then(() => fetch(routeWithId(financeRoutes.atualizarReal, id), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': window.csrfToken
-        },
-        body: JSON.stringify({
-            valor: valorReal,
-            carteira_id: carteiraId
-        })
-    }))
-    .then(async response => {
-        let data = {};
-        try {
-            data = await response.json();
-        } catch (error) {
-            data = {};
-        }
-
-        if (response.ok && data.success !== false) {
-            window.location.reload();
-            return;
-        }
-
-        window.hideLoading?.();
-        alert(data.message || "Pagamento confirmado, mas nao foi possivel atualizar o valor pago.");
-    })
-    .catch(error => {
-        window.hideLoading?.();
-        if (error.message === 'baixa-failed') return;
-        console.error('Erro:', error);
-        alert("Erro ao processar a baixa no servidor.");
-    })
-    .finally(() => {
-        botaoConfirmar.disabled = false;
-        botaoConfirmar.innerHTML = '<i class="bi bi-check-circle me-1"></i>Confirmar pagamento';
-    });
 }
 
 function elementLancamento(prefixo, id, contexto) {

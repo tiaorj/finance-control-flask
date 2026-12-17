@@ -1,0 +1,10 @@
+Finance Control · Sua Agenda · {{ data }}
+
+Olá, {{ nome }}!
+{% for titulo, itens in grupos.items() if itens or titulo != 'Atrasados' %}
+{{ titulo }}
+{% for item in itens -%}
+- {{ item.data }} · {{ item.origem }} · {{ item.titulo }}{% if item.detalhe %} · {{ item.detalhe }}{% endif %}
+{% else %}Nenhuma pendência.
+{% endfor %}{% endfor %}
+Abrir Agenda: {{ link }}

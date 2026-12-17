@@ -160,19 +160,30 @@ test('AJAX com falha libera overlay e impede requisição duplicada', async () =
     assert.equal(state.alerts.length, 1);
 });
 
-test('baixa mantém overlay durante as duas requisições e até a navegação', async () => {
-    const state = setup();
-    state.get('modalBaixa').dataset.lancamentoId = '1';
-    state.get('baixaValorReal').value = '10,00';
-    state.get('baixaDataPagamento').value = '2026-12-06';
-    state.context.confirmarBaixa();
-    assert.equal(state.busy(), true);
-    assert.equal(state.get('btnConfirmarBaixa').disabled, true);
+test('status de leitura no desktop e celular preserva a suavização dos pagos', () => {
+    assert.doesNotMatch(template, /Baixar|modalBaixa|confirmarBaixa/i);
+    assert.equal(template.match(/{{ status_lancamento\(l\) }}/g).length, 2);
+    assert.match(template, />Pendente<\/span>/);
+    assert.match(template, /\[data-lancamento\]\[data-pago="1"\]\s*\{\s*opacity: \.75/);
+});
+
+test('editar permite marcar como pago e mantém overlay até recarregar', async () => {
+    const { get, context, requests, busy } = setup();
+    get('editarLancamentoId').value = '1';
+    get('editarValorEstimado').value = '10,00';
+    get('editarPago').value = '1';
+    get('editarPago').dispatch('change');
+    get('editarCarteiraId').value = '2';
+    let reload = false;
+    context.window.location.reload = () => { reload = true; };
+    context.salvarEdicaoLancamento();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(state.requests.length, 2);
-    assert.equal(state.loadingMessages.length, 1);
-    assert.equal(state.busy(), true);
-    assert.equal(state.get('btnConfirmarBaixa').disabled, false);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].pago, 1);
+    assert.equal(requests[0].valor_real, '10,00');
+    assert.equal(requests[0].carteira_id, '2');
+    assert.equal(reload, true);
+    assert.equal(busy(), true);
 });
 
 test('cancelar exclusão AJAX não mostra overlay nem envia requisição', () => {

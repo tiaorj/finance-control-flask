@@ -2,6 +2,7 @@
 {% macro dinheiro(valor) -%}{{ (valor or 0) | formato_real }}{%- endmacro %}
 
 {% block content %}
+{% set modulo_carreiras = curriculo_enabled and modulo_carreiras %}
 <main class="client-portal">
     <div class="container py-5">
         <section class="client-portal-hero">
