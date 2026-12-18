@@ -25,6 +25,11 @@ from services.financeiro.fluxo_caixa import resumo_competencia
 from services.financeiro.projecoes import comparar_cenarios
 from services.financeiro.reservas import obter_reserva, salvar_reserva
 
+from services.financeiro.simulacoes_compra import (
+    arquivar_simulacao, carregar_simulacao, criar_simulacao, excluir_simulacao, listar_simulacoes,
+    registrar_analise, salvar_simulacao,
+)
+
 PREFIX = r'DRIVER={ODBC Driver 17 for SQL Server};SERVER=(localdb)\MSSQLLocalDB;Trusted_Connection=yes;'
 nome = 'FinanceiroF1F2_' + uuid4().hex
 hoje = date(2026, 12, 17)
@@ -82,6 +87,7 @@ scripts = [
     'sql/updates/20260602_fin_lancamentos_parcelas.sql',
     'sql/updates/20261217_fin_datas_efetivas.sql',
     'sql/updates/20261217_fin_planejamento.sql',
+    'sql/updates/20261217_fin_simulador_compras.sql',
 ]
 
 app = Flask(__name__)
@@ -102,7 +108,7 @@ def executar():
             conn = conectar(autocommit=True)
             try:
                 conn.execute(fixture)
-                for arquivo in scripts + scripts[-2:]:
+                for arquivo in scripts + scripts[-3:]:
                     codigo = Path(arquivo).read_text(encoding='utf-8-sig')
                     # SQLCMD batches supplied by older migrations.
                     for lote in re.split(r'^\s*GO\s*$', codigo, flags=re.M | re.I):
@@ -169,7 +175,23 @@ def executar():
                     assert tuple(cursor.fetchone()) == (True, None)
                     cursor.execute('SELECT SaldoAtual FROM dbo.FIN_Carteiras WHERE CarteiraId = 2')
                     assert cursor.fetchone()[0] == Decimal('500')
-            print('SQL Server LocalDB/pyodbc: migrations reaplicadas; 12 baixas concorrentes, recebimento, recorrência e projeção aprovados.')
+                with database.get_db_cursor() as cursor:
+                    condicoes = dict(nome='Produto de teste', propostas=[dict(total_loja='510,09',
+                                                                              parcelas=[{'valor': '510,08'}])])
+                    compra_id = criar_simulacao(cursor, 1, condicoes)
+                    assert carregar_simulacao(cursor, 2, compra_id) is None
+                    original = carregar_simulacao(cursor, 1, compra_id)
+                    assert json.loads(original.Dados) == condicoes
+                    registrar_analise(cursor, 1, compra_id, original.Revisao)
+                    assert json.loads(carregar_simulacao(cursor, 1, compra_id).Dados) == condicoes
+                    condicoes['nome'] = 'Nova descrição'
+                    salvar_simulacao(cursor, 1, compra_id, original.Revisao, condicoes)
+                    assert carregar_simulacao(cursor, 1, compra_id).Nome == condicoes['nome']
+                    arquivar_simulacao(cursor, 1, compra_id, original.Revisao + 1, True)
+                    assert listar_simulacoes(cursor, 1)[0].Arquivada
+                    excluir_simulacao(cursor, 1, compra_id, original.Revisao + 2)
+                    assert not listar_simulacoes(cursor, 1)
+            print('SQL Server LocalDB/pyodbc: migrations reaplicadas; 12 baixas concorrentes, recebimento, recorrência, projeção e persistência F3 aprovados.')
         finally:
             cadastro.execute(f'ALTER DATABASE [{nome}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE')
             cadastro.execute(f'DROP DATABASE [{nome}]')

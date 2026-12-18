@@ -1,0 +1,39 @@
+<template id="modelo-proposta">
+    <details class="border rounded bg-body-tertiary p-3" open>
+        <summary class="fw-semibold" data-proposta-titulo>Proposta</summary>
+        <div class="row g-2 mt-1">
+            <label class="col-md-6">Loja ou fornecedor<input class="form-control" data-campo="fornecedor" maxlength="140" required></label>
+            <label class="col-md-3">Modalidade<select class="form-select" data-campo="modo"><option value="vista">À vista</option><option value="parcelado">Parcelado</option></select></label>
+            <label class="col-md-3">Forma de pagamento<select class="form-select" data-campo="pagamento">
+                {% for chave, nome in pagamentos.items() %}<option value="{{ chave }}">{{ nome }}</option>{% endfor %}
+            </select></label>
+            <label class="col-md-4">Valor à vista (R$)<input data-campo="vista" class="form-control" inputmode="decimal" required></label>
+            <label class="col-md-4">Total informado pela loja (R$)<input data-campo="total_loja" class="form-control" inputmode="decimal"></label>
+            <label class="col-md-4" data-parcelado>O total informado representa
+                <select data-campo="tipo_total" class="form-select"><option value="compra">A compra inteira</option><option value="parcelas">Somente as parcelas</option></select>
+            </label>
+            <label class="col-md-4" data-parcelado>Entrada (R$)<input data-campo="entrada" class="form-control" inputmode="decimal" value="0"></label>
+            <label class="col-md-4" data-parcelado>Pagamento da entrada<input type="date" data-campo="data_entrada" class="form-control" max="{{ limite }}"></label>
+            <div class="w-100" data-parcelado></div>
+            <label class="col-md-4" data-parcelado>Quantidade de parcelas<input type="number" data-campo="quantidade" class="form-control" min="1" max="{{ max_parcelas }}" value="1" required></label>
+            <label class="col-md-4" data-parcelado>Valor de cada parcela (R$)<input data-campo="valor_parcela" class="form-control" inputmode="decimal"></label>
+            <label class="col-md-4" data-parcelado>Primeira parcela<input type="date" data-campo="primeira" class="form-control" max="{{ limite }}"></label>
+        </div>
+        <div data-parcelado class="mt-3">
+            <p class="small mb-2" data-cronograma-status></p>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-acao="gerar">Editar cronograma</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-acao="regular" hidden>Usar parcelas iguais</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-acao="reconciliar" hidden>Ajustar última parcela ao total da loja</button>
+            </div>
+            <div class="table-responsive mt-2" data-parcelas hidden>
+                <table class="table table-sm mb-0"><thead><tr><th scope="col">Parcela</th><th scope="col">Vencimento</th><th scope="col">Valor (R$)</th></tr></thead><tbody></tbody></table>
+            </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+            <label class="form-check me-auto mb-0"><input type="radio" name="proposta_favorita_ui" class="form-check-input" data-favorita>Favorita</label>
+            <button type="button" class="btn btn-outline-primary btn-sm" data-acao="duplicar">Duplicar proposta</button>
+            <button type="button" class="btn btn-outline-danger btn-sm" data-acao="excluir">Excluir proposta</button>
+        </div>
+    </details>
+</template>

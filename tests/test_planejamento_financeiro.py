@@ -70,7 +70,7 @@ class PlanejamentoTest(unittest.TestCase):
         self.assertEqual(projetar(D('0'), reducao, HOJE, FIM)['final'], D('10'))
 
 
-class FinanceiroIntegradoTest(unittest.TestCase):
+class FinanceiroMemoria:
     def setUp(self):
         self.conn = sqlite3.connect(':memory:')
         self.addCleanup(self.conn.close)
@@ -136,6 +136,8 @@ class FinanceiroIntegradoTest(unittest.TestCase):
         with self.conn:
             yield CursorTeste(self.conn)
 
+
+class FinanceiroIntegradoTest(FinanceiroMemoria, unittest.TestCase):
     def post(self, endpoint, json=None, data=None):
         return self.client.post('/app/financeiro/' + endpoint, json=json, data=data)
 

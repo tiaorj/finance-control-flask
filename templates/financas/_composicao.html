@@ -54,6 +54,7 @@
                                         </td>
                                         <td>{{ e.competencia.strftime('%m/%Y') if e.competencia else '—' }}</td>
                                         <td>{{ e.descricao or ('Receita' if e.tipo == 'receita' else 'Despesa') }}
+                                            {% if 'Simulação' in e.origem %}<span class="badge text-bg-info">Simulado</span>{% endif %}
                                             {% if e.efetivo %}<span class="badge text-bg-light">Efetivo</span>{% endif %}
                                             {% if e.anterior %}<span class="badge text-bg-secondary">Competência anterior</span>{% endif %}
                                         </td>

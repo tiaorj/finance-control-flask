@@ -5,7 +5,12 @@
 <main class="container py-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h1 class="h3 mb-0">Planejamento Financeiro</h1>
-        <a class="btn btn-outline-primary" href="{{ url_for('financas.dashboard', visao=visao) }}">Voltar ao financeiro</a>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-primary" href="{{ url_for('compras.index', visao=visao) }}">
+                <i class="bi bi-bag-check me-1"></i>Simular compra
+            </a>
+            <a class="btn btn-outline-primary" href="{{ url_for('financas.dashboard', visao=visao) }}">Voltar ao financeiro</a>
+        </div>
     </div>
     {% if visao == 'familia' %}
         <p class="alert alert-info py-2">A visão família inclui os compromissos compartilhados e usa seu saldo e sua reserva.</p>

@@ -1,0 +1,205 @@
+{% import 'financas/_controles.html' as ui with context %}
+{% import 'financas/_composicao.html' as audit with context %}
+{% macro dinheiro(v) %}{{ ui.dinheiro(v) if v is not none else '—' }}{% endmacro %}
+{% macro status(c) %}<span class="badge text-bg-{{ c.cor }}">{{ c.rotulo }}</span>{% endmacro %}
+{% macro parcelas(p) %}
+    {% if not p %}—{% else %}
+        {% set menor = p|map(attribute='valor')|min %}{% set maior = p|map(attribute='valor')|max %}
+        {{ dinheiro(menor) }}{% if menor != maior %} a {{ dinheiro(maior) }}{% endif %}
+    {% endif %}
+{% endmacro %}
+<section class="card shadow-sm mb-4" aria-labelledby="comparacao-compras"><div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start mb-3">
+        <div><h2 class="h5 mb-1" id="comparacao-compras">Comparação de propostas</h2>
+            <div class="small text-muted">{{ ui.data(hoje) }} a {{ ui.data(fim) }} · Saldo disponível {{ dinheiro(resultado.original.inicial) }} · Pix {{ dinheiro(compra.referencia_pix) }} · Reserva {{ dinheiro(compra.reserva) }} · Margem adicional {{ dinheiro(compra.margem) }}</div>
+        </div>{{ audit.abrir('compra-composicao-original') }}
+    </div>
+    {% if resultado.qualidade.faltas %}
+        <div class="alert alert-warning py-2"><ul class="mb-0">{% for falta in resultado.qualidade.faltas %}<li>{{ falta }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if resultado.qualidade.lacunas %}
+        <details class="small mb-3">
+            <summary>Meses com dados a conferir{% if resultado.qualidade.confirmada %} · cobertura confirmada{% endif %}</summary>
+            <ul class="mb-0">{% for mes, tipo in resultado.qualidade.lacunas %}<li>{{ mes.strftime('%m/%Y') }} · sem {{ 'receitas' if tipo == 'receita' else 'despesas' }} registradas</li>{% endfor %}</ul>
+        </details>
+    {% endif %}
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-2">
+            <thead><tr class="text-nowrap"><th scope="col">Fornecedor</th><th scope="col">Entrada</th>
+                <th scope="col">Parcelas</th><th scope="col">Custo total</th><th scope="col">Acréscimo sobre Pix</th>
+                <th scope="col">Menor saldo</th><th scope="col">Margem sobre reserva</th><th scope="col">Classificação</th></tr></thead>
+            <tbody>{% for r in resultado.resultados %}
+                {% set p = r.proposta %}{% set i = loop.index0 %}
+                <tr><th scope="row"><a href="#proposta-resultado-{{ i }}" data-abrir-resultado>{{ p.fornecedor }}</a>
+                    <div class="small fw-normal">{{ pagamentos[p.pagamento] }} · {{ 'À vista' if p.modo == 'vista' else 'Parcelado' }}</div>
+                    {% if i == compra.favorita %}<span class="badge text-bg-primary">Favorita</span>{% endif %}
+                    {% if i == resultado.destaques.custo %}<span class="badge text-bg-light">Menor custo</span>{% endif %}
+                    {% if i == resultado.destaques.parcela %}<span class="badge text-bg-light">Menor prestação</span>{% endif %}
+                    {% if i == resultado.destaques.reserva %}<span class="badge text-bg-light">Maior margem</span>{% endif %}
+                    {% if i == resultado.destaques.equilibrio %}<span class="badge text-bg-info">Melhor equilíbrio</span>{% endif %}
+                </th>
+                <td class="text-nowrap">{{ dinheiro(p.entrada) }}</td>
+                <td>{% if p.parcelas %}{{ p.parcelas|length }} × {{ parcelas(p.parcelas) }}{% else %}—{% endif %}</td>
+                <td class="text-nowrap">{{ dinheiro(p.total) }}</td>
+                <td class="text-nowrap">{{ dinheiro(r.acrescimo) }}<small class="d-block">{{ r.percentual|formato_real }}%</small></td>
+                <td class="text-nowrap">{{ dinheiro(r.projecao.minimo) }}</td>
+                <td class="text-nowrap">{{ dinheiro(r.projecao.margem) }}</td>
+                <td>{{ status(r.classificacao) }}</td></tr>
+            {% endfor %}</tbody>
+        </table>
+    </div>
+    <p class="small text-muted mb-0">O melhor equilíbrio prioriza a classificação financeira. Dentro da mesma classificação vence o menor custo, com desempate pela maior margem. A menor prestação compara a maior parcela de cada cronograma.</p>
+</div></section>
+
+<section class="card shadow-sm mb-4" aria-labelledby="evolucao-compra"><div class="card-body">
+    <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+        <h2 id="evolucao-compra" class="h5 mb-0">Evolução do saldo</h2>
+        <label class="small">Proposta no gráfico<select class="form-select form-select-sm" id="compra-grafico-proposta">
+            {% for r in resultado.resultados %}<option value="{{ loop.index0 }}" {% if loop.index0 == compra.favorita %}selected{% endif %}>{{ loop.index }} · {{ r.proposta.fornecedor }} · {{ pagamentos[r.proposta.pagamento] }}</option>{% endfor %}
+        </select></label>
+    </div>
+    <div style="height: 300px"><canvas id="compra-grafico" role="img" aria-label="Saldo original, saldo com a compra, reserva mínima e dias de risco"></canvas></div>
+    <p class="small text-muted mb-0 mt-2">Os pontos amarelos indicam que a reserva foi atingida ou que a margem adicional ficou abaixo do desejado. Os vermelhos indicam saldo negativo.</p>
+</div></section>
+<script type="application/json" id="compra-grafico-dados">
+{
+    "dias": {{ resultado.original.dias|map(attribute='data')|map('string')|list|tojson }},
+    "original": {{ resultado.original.dias|map(attribute='saldo')|list|tojson }},
+    "reserva": {{ compra.reserva|tojson }},
+    "alvo": {{ (compra.reserva + compra.margem)|tojson }},
+    "propostas": [{% for r in resultado.resultados %}{{ r.projecao.dias|map(attribute='saldo')|list|tojson }}{{ ',' if not loop.last }}{% endfor %}]
+}
+</script>
+
+<section aria-labelledby="resultado-compra" class="mb-4">
+    <h2 id="resultado-compra" class="h5">Resultado financeiro</h2>
+    <div class="d-grid gap-2">
+    {% for r in resultado.resultados %}
+        {% set i = loop.index0 %}{% set p = r.proposta %}
+        <details id="proposta-resultado-{{ i }}" class="card shadow-sm" {% if i == compra.favorita %}open{% endif %}>
+            <summary class="card-header bg-white py-3 fw-semibold">{{ p.fornecedor }} · {{ pagamentos[p.pagamento] }} {{ status(r.classificacao) }}</summary>
+            <div class="card-body">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <p class="mb-0">Cenário original {{ status(r.classificacao_base) }}</p>{{ audit.abrir('compra-composicao-' ~ i) }}
+                </div>
+                <ul class="small mb-3">
+                    {% for motivo in r.classificacao.motivos %}<li>{{ motivo }}</li>{% endfor %}
+                    {% if r.cruzamentos_novos.negativo %}<li>A compra antecipa ou cria o primeiro saldo negativo.</li>{% endif %}
+                    {% if r.cruzamentos_novos.reserva %}<li>A compra antecipa ou cria a primeira quebra da reserva.</li>{% endif %}
+                    <li>Variação do menor saldo com a compra {{ dinheiro(-r.perda_no_minimo) }}.</li>
+                </ul>
+                {% if r.diferenca_loja %}<p class="alert alert-warning py-2">O cronograma totaliza {{ dinheiro(p.total) }} e a loja informou {{ dinheiro(p.total_informado) }}. Diferença {{ dinheiro(r.diferenca_loja) }}. Use o ajuste explícito no editor para reconciliar.</p>{% endif %}
+                <dl class="row g-2 small">
+                {% for rotulo, valor in [
+                    ('Valor à vista', p.vista), ('Entrada', p.entrada), ('Valor parcelado e total das parcelas', p.total_parcelas),
+                    ('Custo total', p.total), ('Total da loja com entrada', p.total_informado), ('Acréscimo sobre o Pix', r.acrescimo),
+                    ('Saldo após a entrada', r.saldo_entrada), ('Fechamento do mês da compra', r.saldo_mes_compra),
+                    ('Saldo no último pagamento', r.saldo_final), ('Menor saldo diário', r.projecao.minimo), ('Margem no menor saldo', r.projecao.margem)
+                ] %}<div class="col-6 col-lg-3"><dt class="text-muted">{{ rotulo }}</dt><dd class="fw-semibold">{{ dinheiro(valor) }}</dd></div>{% endfor %}
+                {% for rotulo, valor in [
+                    ('Acréscimo total (%)', r.percentual|formato_real ~ '%'), ('Juros implícitos mensais', (r.taxa|formato_real ~ '% ao mês') if r.taxa is not none else 'Indisponível'),
+                    ('Data do menor saldo', ui.data(r.projecao.data_minimo)), ('Primeiro dia abaixo da reserva', ui.data(r.projecao.primeiro_abaixo)),
+                    ('Primeiro dia negativo', ui.data(r.projecao.primeiro_negativo)), ('Meses com despesas acima da renda', r.meses_comprometidos),
+                    ('Último pagamento', ui.data(r.ultimo))
+                ] %}<div class="col-6 col-lg-3"><dt class="text-muted">{{ rotulo }}</dt><dd class="fw-semibold">{{ valor }}</dd></div>{% endfor %}
+                </dl>
+                <details class="border rounded p-2 mb-2">
+                    <summary class="fw-semibold">Como os indicadores são calculados</summary>
+                    <ul class="small mb-0 mt-2">
+                        <li>O custo é o pagamento à vista ou a soma da entrada com as parcelas do cronograma.</li>
+                        <li>O acréscimo compara esse custo com o Pix. A taxa mensal traz os pagamentos futuros a valor presente, usando períodos de 30 dias.</li>
+                        <li>O saldo após a entrada usa o saldo original daquele dia e os pagamentos da compra feitos até a entrada. Parcelas do mesmo dia são listadas separadamente na composição.</li>
+                        <li>O comprometimento divide as despesas pelas receitas previstas de cada mês. A margem subtrai a reserva do saldo.</li>
+                    </ul>
+                </details>
+                <details class="border rounded p-2">
+                    <summary class="fw-semibold">Tabela mensal</summary>
+                    <div class="table-responsive mt-2"><table class="table table-sm text-nowrap mb-0">
+                        <thead><tr><th scope="col">Mês</th><th scope="col">Saldo sem compra</th><th scope="col">Entrada</th><th scope="col">À vista</th>
+                            <th scope="col">Parcelas</th><th scope="col">Saldo com compra</th><th scope="col">Diferença</th><th scope="col">Margem no fechamento</th>
+                            <th scope="col">Renda comprometida</th><th scope="col">Situação no mês</th></tr></thead>
+                        <tbody>{% for m in r.meses %}
+                            <tr><th scope="row">{{ m.mes.strftime('%m/%Y') }}</th>
+                                {% for valor in (m.saldo_base, m.entrada, m.vista, m.parcelas, m.saldo, m.diferenca, m.margem) %}<td>{{ dinheiro(valor) }}</td>{% endfor %}
+                                <td>{{ (m.comprometimento|formato_real ~ '%') if m.comprometimento is not none else 'Sem receita prevista' }}</td>
+                                <td><span class="badge text-bg-{{ m.cor }}">{{ m.situacao }}</span></td></tr>
+                        {% endfor %}</tbody>
+                    </table></div>
+                </details>
+            </div>
+        </details>
+        {{ audit.modal('compra-composicao-' ~ i, 'Composição · ' ~ p.fornecedor, r.projecao.composicao) }}
+    {% endfor %}
+    </div>
+</section>
+
+<section class="card shadow-sm mb-4" aria-labelledby="resultado-entrada"><div class="card-body">
+    <h2 class="h5" id="resultado-entrada">Quanto posso dar de entrada?</h2>
+    {% set real = resultado.entrada_real %}
+    <p class="mb-2"><strong>Propostas cadastradas</strong>
+        {% if real %}· {{ real.proposta.fornecedor }} · Entrada {{ dinheiro(real.proposta.entrada) }} · Parcelas {{ parcelas(real.proposta.parcelas) }} · Saldo no horizonte {{ dinheiro(real.projecao.final) }} · Margem no menor saldo {{ dinheiro(real.projecao.margem) }}.
+        {% else %}· Nenhuma proposta cadastrada confirmou a preservação da reserva.{% endif %}
+    </p>
+    {% if real %}<p class="small text-muted">Maior entrada entre as condições informadas que preservam a reserva durante todo o horizonte.</p>{% endif %}
+    {% if resultado.estimada %}
+        <p class="mb-2"><strong>Proposta estimada</strong> · {{ resultado.estimada.motivo }}</p>
+        {% if resultado.estimada.entrada is defined %}
+            <p>Entrada sugerida <strong>{{ dinheiro(resultado.estimada.entrada) }}</strong> · Parcela estimada {{ dinheiro(resultado.estimada.menor_parcela) }}
+                {% if resultado.estimada.menor_parcela != resultado.estimada.maior_parcela %}a {{ dinheiro(resultado.estimada.maior_parcela) }}{% endif %}
+                · Saldo restante {{ dinheiro(resultado.estimada.saldo) }} · Margem {{ dinheiro(resultado.estimada.margem) }}.</p>
+            {{ audit.abrir('compra-composicao-estimada') }}
+            {{ audit.modal('compra-composicao-estimada', 'Composição da entrada estimada', resultado.estimada.composicao) }}
+        {% endif %}
+        <p class="small text-muted mb-0">Estimativa calculada com a taxa ou o fator informado. Confirme as condições com a loja.</p>
+    {% endif %}
+</div></section>
+
+{% if resultado.datas %}
+<section class="card shadow-sm mb-4" aria-labelledby="resultado-datas"><div class="card-body">
+    <h2 class="h5" id="resultado-datas">Qual a melhor data para comprar?</h2>
+    <p>{% if resultado.primeira_data %}Primeira data analisada que preserva a reserva <strong>{{ ui.data(resultado.primeira_data) }}</strong>.
+       {% else %}Nenhuma data analisada confirmou a preservação da reserva.{% endif %}</p>
+    <div class="table-responsive"><table class="table table-sm text-nowrap">
+        <thead><tr><th scope="col">Compra</th><th scope="col">Primeira parcela</th><th scope="col">Menor saldo</th><th scope="col">Margem</th><th scope="col">Saldo no horizonte</th><th scope="col">Situação</th><th scope="col">Detalhes</th></tr></thead>
+        <tbody>{% for data in resultado.datas %}
+            <tr><th scope="row">{{ ui.data(data.data) }}</th>
+            {% if data.motivo %}<td colspan="6">{{ data.motivo }}</td>{% else %}
+                <td>{{ ui.data(data.primeiro_vencimento) }}</td><td>{{ dinheiro(data.minimo) }}</td>
+                <td>{{ dinheiro(data.margem) }}</td><td>{{ dinheiro(data.saldo) }}</td>
+                <td>{{ status(data.classificacao) }}</td><td>{{ audit.abrir('compra-composicao-data-' ~ loop.index) }}</td>
+            {% endif %}</tr>
+        {% endfor %}</tbody>
+    </table></div>
+    {% for data in resultado.datas %}{% if data.composicao is defined %}
+        {{ audit.modal('compra-composicao-data-' ~ loop.index, 'Composição da compra em ' ~ ui.data(data.data), data.composicao) }}
+    {% endif %}{% endfor %}
+</div></section>
+{% endif %}
+
+{% if resultado.imprevisto %}
+<section class="card shadow-sm mb-4" aria-labelledby="resultado-imprevisto"><div class="card-body">
+    <h2 class="h5" id="resultado-imprevisto">Impacto do imprevisto</h2>
+    {% if resultado.imprevisto.erro %}<p class="alert alert-warning mb-0">{{ resultado.imprevisto.erro }}</p>{% else %}
+        {% set r = resultado.imprevisto %}
+        <p>Compra {{ status(r.anterior) }} · Compra com imprevisto {{ status(r.classificacao) }}</p>
+        <p>Menor saldo <strong>{{ dinheiro(r.projecao.minimo) }}</strong> · Saldo final <strong>{{ dinheiro(r.projecao.final) }}</strong> · Margem sobre a reserva <strong>{{ dinheiro(r.projecao.margem) }}</strong></p>
+        {% for aviso in r.avisos %}<p class="small text-muted">{{ aviso }}</p>{% endfor %}
+        <details class="border rounded p-2 mb-2">
+            <summary class="fw-semibold">Fechamentos mensais com imprevisto</summary>
+            <div class="table-responsive mt-2"><table class="table table-sm text-nowrap mb-0">
+                <thead><tr><th scope="col">Mês</th><th scope="col">Só com a compra</th><th scope="col">Com imprevisto</th>
+                    <th scope="col">Diferença</th><th scope="col">Margem sobre a reserva</th></tr></thead>
+                <tbody>{% for mes in r.projecao.meses %}
+                    {% set sem = resultado.resultados[compra.favorita].projecao.meses[loop.index0].final %}
+                    <tr><th scope="row">{{ mes.mes.strftime('%m/%Y') }}</th><td>{{ dinheiro(sem) }}</td>
+                        <td>{{ dinheiro(mes.final) }}</td><td>{{ dinheiro(mes.final - sem) }}</td><td>{{ dinheiro(mes.margem) }}</td></tr>
+                {% endfor %}</tbody>
+            </table></div>
+        </details>
+        {{ audit.abrir('compra-composicao-imprevisto') }}
+        {{ audit.modal('compra-composicao-imprevisto', 'Composição com imprevisto', r.projecao.composicao) }}
+    {% endif %}
+</div></section>
+{% endif %}
+{{ audit.modal('compra-composicao-original', 'Composição do saldo sem a compra', resultado.original.composicao,
+               resultado.original.receitas_excluidas) }}

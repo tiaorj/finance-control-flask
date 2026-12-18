@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% import 'financas/_controles.html' as ui with context %}
+{% block content %}
+<main class="container py-4" id="simulador-compras" data-max-propostas="{{ max_propostas }}" data-max-parcelas="{{ max_parcelas }}">
+    <header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+        <div><h1 class="h3 mb-1">Posso comprar?</h1>
+            <p class="text-muted mb-0">Descubra o impacto de uma compra no seu orçamento.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-secondary" href="{{ url_for('financas.planejamento', visao=dados.visao) }}">Planejamento Financeiro</a>
+            {% if registro %}<a class="btn btn-outline-primary" href="{{ url_for('compras.index', visao=dados.visao) }}">Nova simulação</a>{% endif %}
+        </div>
+    </header>
+    {% if salvas %}
+    <details class="card shadow-sm mb-3" {% if not resultado %}open{% endif %}>
+        <summary class="card-header bg-white fw-semibold py-3">Simulações salvas ({{ salvas|length }})</summary>
+        <div class="list-group list-group-flush">
+            {% for salva in salvas %}
+            <a href="{{ url_for('compras.index', id=salva.SimulacaoCompraId) }}" class="list-group-item list-group-item-action d-flex flex-wrap justify-content-between gap-1">
+                <span>{{ salva.Nome }}{% if salva.Arquivada %} <span class="badge text-bg-secondary">Arquivada</span>{% endif %}</span>
+                <small class="text-muted">Última análise {{ salva.AnalisadaEm|data_analise_compra }}</small>
+            </a>
+            {% endfor %}
+        </div>
+    </details>
+    {% endif %}
+    {% if registro %}
+    <div class="card shadow-sm mb-3"><div class="card-body d-flex flex-wrap justify-content-between gap-3">
+        <div><h2 class="h6 mb-1">{{ registro.Nome }}</h2><small class="text-muted">Última análise {{ registro.AnalisadaEm|data_analise_compra }}</small></div>
+        <div class="d-flex flex-wrap gap-2">
+            <form method="post" action="{{ url_for('compras.index', id=registro.SimulacaoCompraId) }}">
+                {{ ui.csrf() }}<input type="hidden" name="revisao" value="{{ registro.Revisao }}">
+                <button class="btn btn-sm btn-primary" name="acao" value="recalcular">Recalcular condições salvas</button>
+            </form>
+            <form method="post" action="{{ url_for('compras.gerenciar', id=registro.SimulacaoCompraId) }}">
+                {{ ui.csrf() }}<input type="hidden" name="revisao" value="{{ registro.Revisao }}">
+                <button class="btn btn-sm btn-outline-primary" name="acao" value="duplicar">Duplicar simulação</button>
+                <button class="btn btn-sm btn-outline-secondary" name="acao" value="{{ 'restaurar' if registro.Arquivada else 'arquivar' }}">{{ 'Restaurar' if registro.Arquivada else 'Arquivar' }}</button>
+            </form>
+            <details>
+                <summary class="btn btn-sm btn-outline-danger">Excluir</summary>
+                <form class="mt-2" method="post" action="{{ url_for('compras.gerenciar', id=registro.SimulacaoCompraId) }}">
+                    {{ ui.csrf() }}<input type="hidden" name="revisao" value="{{ registro.Revisao }}">
+                    <label class="form-check small mb-2"><input class="form-check-input" type="checkbox" name="confirmar" value="1" required>Confirmo a exclusão</label>
+                    <button class="btn btn-sm btn-danger" name="acao" value="excluir">Excluir simulação</button>
+                </form>
+            </details>
+        </div>
+    </div></div>
+    {% endif %}
+
+    <details class="card shadow-sm mb-4" {% if not resultado %}open{% endif %}>
+        <summary class="card-header bg-white fw-semibold py-3">{{ 'Editar simulação' if registro else 'Nova simulação' }}</summary>
+        <div class="card-body">
+            <noscript><p class="alert alert-warning">Ative o JavaScript para editar propostas e cronogramas.</p></noscript>
+            <form method="post" id="form-compra" action="{{ url_for('compras.index', id=registro.SimulacaoCompraId if registro else none) }}">
+                {{ ui.csrf() }}
+                {% if registro %}<input type="hidden" name="revisao" value="{{ registro.Revisao }}">{% endif %}
+                <input type="hidden" name="propostas_json">
+                <input type="hidden" name="favorita" value="{{ dados.get('favorita', '0') }}">
+                <fieldset class="row g-3">
+                    <legend class="h5">Dados da compra</legend>
+                    <label class="col-md-6">Nome do produto ou serviço<input name="nome" class="form-control" value="{{ dados.nome|default('') }}" maxlength="140" required></label>
+                    <label class="col-md-3">Categoria<input name="categoria" class="form-control" value="{{ dados.categoria|default('') }}" maxlength="100"></label>
+                    <label class="col-md-3">Data pretendida<input type="date" name="data" class="form-control" value="{{ dados.data }}" min="{{ hoje }}" max="{{ limite }}" required></label>
+                    <label class="col-md-3">Referência à vista (Pix) em R$ <input name="referencia_pix" class="form-control" value="{{ dados.referencia_pix|default('') }}" inputmode="decimal" required></label>
+                    <label class="col-md-3">Reserva mínima em R$ <input name="reserva" class="form-control" value="{{ dados.reserva|default('') }}" inputmode="decimal"></label>
+                    <label class="col-md-3">Margem adicional em R$ <input name="margem" class="form-control" value="{{ dados.margem|default('0') }}" inputmode="decimal"></label>
+                    <label class="col-md-3">Visão<select class="form-select" name="visao">
+                        <option value="individual">Individual</option><option value="familia" {% if dados.visao == 'familia' %}selected{% endif %}>Família</option>
+                    </select></label>
+                    <label class="col-12">Observações<textarea name="observacoes" class="form-control" rows="2" maxlength="2000">{{ dados.observacoes|default('') }}</textarea></label>
+                    <div class="col-12"><label class="form-check">
+                        <input class="form-check-input" type="checkbox" name="cobertura_confirmada" value="1" {% if dados.cobertura_confirmada == '1' %}checked{% endif %}>
+                        Confirmei que os meses sem receitas ou despesas previstas estão com os compromissos completos.
+                    </label></div>
+                </fieldset>
+                <section class="mt-4" aria-labelledby="propostas-titulo">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                        <h2 class="h5 mb-0" id="propostas-titulo">Propostas</h2>
+                        <button class="btn btn-outline-primary btn-sm" type="button" data-acao="adicionar"><i class="bi bi-plus-lg me-1"></i>Adicionar proposta</button>
+                    </div>
+                    <div data-propostas class="d-grid gap-2"></div>
+                    <p data-editor-status class="small mb-0 mt-2" role="status"></p>
+                </section>
+                <details class="border rounded p-3 mt-4" {% if dados.estimar == '1' %}open{% endif %}>
+                    <summary class="fw-semibold">Quanto posso dar de entrada?</summary>
+                    <p class="small text-muted mt-2">Compare as condições cadastradas ou estime outras entradas com o cronograma da proposta favorita.</p>
+                    <label class="form-check mb-2"><input type="checkbox" class="form-check-input" name="estimar" value="1" {% if dados.estimar == '1' %}checked{% endif %}>Estimar novas prestações</label>
+                    <div class="row g-2">
+                        <label class="col-md-4">Método<select class="form-select" name="tipo_estimativa">
+                            <option value="taxa">Taxa mensal (%)</option><option value="fator" {% if dados.tipo_estimativa == 'fator' %}selected{% endif %}>Fator sobre o valor financiado</option>
+                        </select></label>
+                        <label class="col-md-4">Taxa ou fator<input class="form-control" name="taxa_fator" inputmode="decimal" value="{{ dados.taxa_fator|default('') }}" placeholder="Ex. 1,15"></label>
+                    </div>
+                </details>
+                <details class="border rounded p-3 mt-2" {% if dados.comparar_datas == '1' %}open{% endif %}>
+                    <summary class="fw-semibold">Qual a melhor data para comprar?</summary>
+                    <label class="form-check mt-2"><input class="form-check-input" type="checkbox" name="comparar_datas" value="1" {% if dados.comparar_datas == '1' %}checked{% endif %}>Comparar hoje e daqui a 15, 30, 60 e 90 dias</label>
+                    <label class="mt-2">Data personalizada<input type="date" name="data_alternativa" class="form-control" min="{{ hoje }}" max="{{ limite }}" value="{{ dados.data_alternativa|default('') }}"></label>
+                    <p class="small text-muted mb-0 mt-2">A comparação mantém o intervalo informado entre a compra e a primeira parcela da proposta favorita. No cronograma personalizado, mantém a distância em dias de cada vencimento.</p>
+                </details>
+                <details class="border rounded p-3 mt-2" {% if dados.tipo_imprevisto %}open{% endif %}>
+                    <summary class="fw-semibold">E se acontecer algum imprevisto?</summary>
+                    <div class="row g-2 mt-1">
+                        <label class="col-md-6">Tipo<select name="tipo_imprevisto" class="form-select">
+                            <option value="">Nenhum</option>
+                            {% for chave, nome in imprevistos.items() %}<option value="{{ chave }}" {% if dados.tipo_imprevisto == chave %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+                        </select></label>
+                        <label class="col-md-3" data-imprevisto="data">Data<input type="date" name="data_imprevisto" class="form-control" min="{{ hoje }}" max="{{ limite }}" value="{{ dados.data_imprevisto|default(hoje.isoformat(), true) }}"></label>
+                        <label class="col-md-3" data-imprevisto="valor">Valor (R$)<input name="valor_imprevisto" class="form-control" inputmode="decimal" value="{{ dados.valor_imprevisto|default('') }}"></label>
+                        <div class="col-12" data-imprevisto="rapidos">{% for valor in [500, 1000, 2000] %}<button type="button" class="btn btn-sm btn-outline-secondary" data-preencher-imprevisto="{{ valor }}">R$ {{ valor|formato_real }}</button>{% endfor %}</div>
+                        <label class="col-md-3" data-imprevisto="meses">Duração (meses)<input type="number" name="meses_imprevisto" class="form-control" min="1" max="24" value="{{ dados.meses_imprevisto|default('1', true) }}"></label>
+                        <label class="col-md-3" data-imprevisto="atraso">Dias de atraso<input type="number" name="dias_atraso" class="form-control" min="1" max="180" value="{{ dados.dias_atraso|default('15', true) }}"></label>
+                        <label class="col-md-6" data-imprevisto="atraso">Descrição da receita na projeção<input name="receita_atrasada" class="form-control" maxlength="150" value="{{ dados.receita_atrasada|default('') }}" placeholder="Se houver mais de uma receita no dia"></label>
+                    </div>
+                </details>
+                <div class="d-flex flex-wrap gap-2 mt-4">
+                    <button class="btn btn-primary" name="acao" value="simular" data-loading-text="Calculando impacto…">Simular compra</button>
+                    {% if not registro or not registro.Arquivada %}<button class="btn btn-outline-primary" name="acao" value="salvar">Simular e salvar</button>{% endif %}
+                </div>
+            </form>
+        </div>
+    </details>
+
+    {% if resultado %}{% include 'financas/_compras_resultado.html' %}{% endif %}
+    {% include 'financas/_compras_proposta.html' %}
+    <script type="application/json" id="compras-dados">{{ dados.propostas|tojson }}</script>
+    <script src="{{ url_for('static', filename='js/compras.js') }}" defer></script>
+</main>
+{% endblock %}
