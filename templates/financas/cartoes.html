@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% import 'financas/_composicao.html' as audit %}
+{% import 'financas/_cartao_fatura.html' as ciclo %}
+{% block content %}
+<div class="container py-4">
+<div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-3">
+<h1 class="h3 mb-0">Cartões de crédito</h1>
+<div class="d-flex flex-wrap gap-2">
+<a class="btn btn-outline-secondary" href="{{ url_for('cartoes.index', visao='individual' if familia else 'familia') }}">{{ 'Visão individual' if familia else 'Visão familiar' }}</a>
+<a class="btn btn-outline-primary" href="{{ url_for('cartoes.melhor') }}">Comparar cartões</a>
+<a class="btn btn-primary" href="{{ url_for('cartoes.editar') }}">Cadastrar cartão</a>
+</div></div>
+<div class="row g-3 mb-4">
+{% for titulo, valor in [('Faturas do mês', atual), ('Faturas futuras · 11 meses', proximas), ('Limite comprometido conhecido', conhecido)] %}
+<div class="col-6 col-md"><div class="card h-100"><div class="card-body"><div class="text-muted">{{ titulo }}</div><strong class="fs-5">{{ ui.dinheiro(valor) }}</strong></div></div></div>
+{% endfor %}
+<div class="col-6 col-md"><div class="card h-100"><div class="card-body"><div class="text-muted">Faturas do mês / renda do mês</div><strong class="fs-5">{{ (comprometimento|formato_real) ~ '%' if comprometimento is not none else 'Sem renda prevista' }}</strong></div></div></div>
+</div>
+<div class="row g-3 mb-4">
+{% for item in cards %}
+{% set c = item.cartao %}{% set f = item.fatura %}{% set l = item.limite %}
+<div class="col-md-6 col-xl-4"><article class="card h-100" style="border-top: 4px solid {{ c.Cor }}">
+<div class="card-body">
+<h2 class="h5 text-break">{{ c.Nome }} {{ ui.status(c.Ativo, 'Ativo', 'Inativo') }}</h2>
+<p class="text-muted text-break">{{ c.Instituicao }}{% if c.Bandeira %} · {{ c.Bandeira }}{% endif %}{% if c.UltimosDigitos %} · •••• {{ c.UltimosDigitos }}{% endif %}</p>
+<dl class="row mb-2">
+<dt class="col-7">Fatura do mês</dt><dd class="col-5 text-end">{{ ui.dinheiro(f.total) }}</dd>
+<dt class="col-7">Estimativa vigente</dt><dd class="col-5 text-end">{{ ui.dinheiro(f.estimativa) }}</dd>
+<dt class="col-7">Saldo a pagar</dt><dd class="col-5 text-end">{{ ui.dinheiro(f.restante) }}</dd>
+<dt class="col-7">Limite total</dt><dd class="col-5 text-end">{{ ui.dinheiro(l.total) }}</dd>
+<dt class="col-7">Comprometido conhecido</dt><dd class="col-5 text-end">{{ ui.dinheiro(l.comprometido) }} <small class="d-block text-muted">{{ l.percentual|formato_real }}%</small></dd>
+<dt class="col-7">Disponível estimado</dt><dd class="col-5 text-end">{{ ui.dinheiro(l.estimado) }}</dd>
+{% if l.informado is not none %}<dt class="col-7">Disponível informado · {{ ui.data(l.data) }}</dt><dd class="col-5 text-end">{{ ui.dinheiro(l.informado) }}</dd>
+<dt class="col-7">Informado − estimado</dt><dd class="col-5 text-end">{{ ui.dinheiro(l.diferenca) }}</dd>{% endif %}
+</dl>
+<progress class="w-100" max="100" value="{{ l.percentual }}" aria-label="Percentual do limite comprometido conhecido"></progress>
+<p class="small">{{ f.status }} · Fecha em {{ ui.data(f.fechamento) }} · Vence em {{ ui.data(f.vencimento) }} · Melhor dia estimado {{ ui.data(item.melhor_dia) }}</p>
+<div class="d-flex flex-wrap gap-2">
+{% if c.UsuarioId == uid %}<a class="btn btn-sm btn-primary" href="{{ url_for('cartoes.detalhe', id=c.CartaoId) }}">Abrir fatura</a>{% endif %}
+{{ audit.abrir('cartaoAtual' ~ c.CartaoId) }}
+</div></div></article></div>
+{% else %}<div class="col"><p class="text-muted">Cadastre um cartão para acompanhar suas faturas.</p></div>{% endfor %}
+</div>
+{% if cards %}
+<section class="card card-body mb-4"><h2 class="h5">Saldo a pagar por competência</h2><div style="height:15rem"><canvas id="graficoCartoes" role="img" aria-label="Saldos a pagar nos próximos 12 meses"></canvas></div></section>
+<section class="card card-body mb-4"><h2 class="h5" id="faturas-competencia">Faturas por competência</h2><div class="table-responsive cartoes-tabela cartoes-tabela-adaptavel" role="region" aria-labelledby="faturas-competencia" tabindex="0"><table class="table align-middle" role="table">
+<thead><tr><th>Competência</th><th>Cartão</th><th>Vencimento</th><th>Estimativa</th><th>Compras conhecidas</th><th>Oficial</th><th>Pago</th><th>A pagar</th><th>Situação</th><th><span class="visually-hidden">Ações</span></th></tr></thead>
+<tbody>{% for f in faturas|sort(attribute='mes') %}<tr>
+<td data-rotulo="Competência">{{ f.mes.strftime('%m/%Y') }}</td><td data-rotulo="Cartão">{{ f.cartao.Nome }}</td><td data-rotulo="Vencimento"><span>{{ ui.data(f.vencimento) }}{% if not f.registro or not f.registro.DatasConfirmadas %}<small class="d-block text-muted">A confirmar</small>{% endif %}</span></td>
+<td data-rotulo="Estimativa">{{ ui.dinheiro(f.estimativa) }}</td><td data-rotulo="Compras conhecidas">{{ ui.dinheiro(f.conhecido) }}</td><td data-rotulo="Oficial">{{ ui.dinheiro(f.oficial) if f.oficial is not none else '—' }}</td><td data-rotulo="Pago">{{ ui.dinheiro(f.pago) }}</td><td data-rotulo="A pagar">{{ ui.dinheiro(f.restante) }}</td><td data-rotulo="Situação"><span class="badge text-bg-{{ f.cor }} text-wrap">{{ f.status }}</span></td>
+<td><div class="d-flex flex-wrap ms-auto gap-2 align-items-center">{% if f.cartao.UsuarioId == uid %}<a href="{{ url_for('cartoes.detalhe', id=f.cartao.CartaoId, mes=f.mes.strftime('%Y-%m')) }}">Abrir</a>{% endif %} {{ audit.abrir('cartaoCiclo' ~ loop.index) }}</div></td></tr>{% endfor %}</tbody></table></div></section>
+<section class="card card-body"><h2 class="h5">Parcelamentos que terminam em até 90 dias</h2>
+<ul class="mb-0">{% for compra, cartao in terminando %}<li>{{ compra.dados.Descricao }} · {{ cartao.Nome }} · Última parcela de {{ ui.dinheiro(compra.terminando) }} em {{ ui.data(compra.fim) }}</li>
+{% else %}<li class="text-muted">Nenhuma última parcela identificada no período.</li>{% endfor %}</ul></section>
+{% for item in cards %}{{ ciclo.modal('cartaoAtual' ~ item.cartao.CartaoId, item.fatura) }}{% endfor %}
+{% for f in faturas|sort(attribute='mes') %}{{ ciclo.modal('cartaoCiclo' ~ loop.index, f) }}{% endfor %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    if (!window.Chart) return;
+    const dados = {{ grafico|tojson }};
+    new Chart(document.getElementById('graficoCartoes'), {
+        type: 'bar',
+        data: { labels: dados.meses, datasets: [{ label: 'Saldo a pagar (R$)', data: dados.valores, backgroundColor: '#155e75' }] },
+        options: { maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+    });
+});
+</script>
+{% endif %}
+</div>
+{% endblock %}

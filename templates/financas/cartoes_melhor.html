@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% import 'financas/_composicao.html' as audit %}
+{% block content %}
+<div class="container py-4">
+<a href="{{ url_for('cartoes.index') }}">Cartões de crédito</a>
+<h1 class="h3 mt-2">Melhor cartão para comprar</h1>
+<form method="post" class="card card-body mb-4">{{ ui.csrf() }}
+<div class="row g-3">{{ ui.campo('data_compra','Data da compra','date',request.form.get('data_compra',hoje),required=true,min=hoje) }}
+{{ ui.campo('valor','Valor da compra (R$)','number',request.form.get('valor',''),required=true,min='0.01',step='0.01') }}
+{{ ui.campo('quantidade','Parcelas','number',request.form.get('quantidade',1),required=true,min=1,max=60) }}
+<div class="col"><button class="btn btn-primary">Comparar cartões ativos</button></div></div></form>
+{% if resultados %}
+<p>As opções incluem uma compra adicional ao orçamento, de {{ ui.data(compra) }} até {{ ui.data(fim) }}. Próximo ao fechamento, confirme com a instituição qual será a primeira fatura.</p>
+<div class="table-responsive cartoes-tabela cartoes-tabela-adaptavel mb-3" role="region" aria-label="Comparação de cartões" tabindex="0"><table class="table align-middle" role="table">
+<thead><tr><th>Cartão</th><th>Primeira fatura</th><th>1ª parcela</th><th>Fatura resultante</th><th>Limite disponível</th><th>Menor saldo / margem</th><th>Indicador</th></tr></thead>
+<tbody>{% for r in resultados %}{% set indice = loop.index0 %}
+<tr><td class="fw-semibold" data-rotulo="Cartão"><span>{{ r.cartao.Nome }}{% if r.incerto %}<small class="d-block text-muted">Ciclo a confirmar · fecha em {{ ui.data(r.fecha) }}</small>{% endif %}
+{% for tipo, rotulo in [('prazo','Maior prazo'),('impacto','Menor fatura inicial'),('reserva','Maior margem sobre a reserva')] %}{% if destaques[tipo] == indice %}<span>{{ rotulo }}</span>{% endif %}{% endfor %}
+</span></td><td data-rotulo="Primeira fatura">{{ ui.data(r.vencimento) }} · {{ r.prazo }} dias</td><td data-rotulo="1ª parcela">{{ ui.dinheiro(r.impacto) }}</td><td data-rotulo="Fatura resultante">{{ ui.dinheiro(r.total_fatura) }}</td>
+<td data-rotulo="Limite disponível"><span>{% if r.limite.informado is not none %}{{ ui.dinheiro(r.limite.informado) }} <small class="d-block">Informado em {{ ui.data(r.limite.data) }}</small>{% else %}{{ ui.dinheiro(r.limite.estimado) }} <small class="d-block">Estimado</small>{% endif %}{% if r.excede %}<small class="d-block text-danger">Compra acima do disponível</small>{% endif %}</span></td>
+<td data-rotulo="Menor saldo / margem">{{ ui.dinheiro(r.simulacao.minimo) }} / {{ ui.dinheiro(r.simulacao.margem) }}</td><td><div class="d-flex flex-wrap ms-auto gap-2 align-items-center"><span class="badge text-bg-{{ r.risco.cor }} text-wrap">{{ r.risco.rotulo }}</span> {{ audit.abrir('compararCartao' ~ loop.index) }}</div></td></tr>{% endfor %}
+</tbody></table></div>
+{% for r in resultados %}{{ audit.modal('compararCartao' ~ loop.index, r.cartao.Nome ~ ' · ' ~ ui.data(r.vencimento), r.simulacao.composicao) }}{% endfor %}
+{{ audit.abrir('compararOriginal') }}{{ audit.modal('compararOriginal', 'Projeção antes da compra', base.composicao) }}
+{% endif %}
+</div>
+{% endblock %}

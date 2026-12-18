@@ -31,7 +31,7 @@
             <tbody>{% for r in resultado.resultados %}
                 {% set p = r.proposta %}{% set i = loop.index0 %}
                 <tr><th scope="row"><a href="#proposta-resultado-{{ i }}" data-abrir-resultado>{{ p.fornecedor }}</a>
-                    <div class="small fw-normal">{{ pagamentos[p.pagamento] }} · {{ 'À vista' if p.modo == 'vista' else 'Parcelado' }}</div>
+                    <div class="small fw-normal">{{ pagamentos[p.pagamento] }}{% if p.cartao_id %} · {{ nomes_cartoes[p.cartao_id] }}{% endif %} · {{ 'À vista' if p.modo == 'vista' else 'Parcelado' }}</div>
                     {% if i == compra.favorita %}<span class="badge text-bg-primary">Favorita</span>{% endif %}
                     {% if i == resultado.destaques.custo %}<span class="badge text-bg-light">Menor custo</span>{% endif %}
                     {% if i == resultado.destaques.parcela %}<span class="badge text-bg-light">Menor prestação</span>{% endif %}
@@ -55,7 +55,7 @@
     <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
         <h2 id="evolucao-compra" class="h5 mb-0">Evolução do saldo</h2>
         <label class="small">Proposta no gráfico<select class="form-select form-select-sm" id="compra-grafico-proposta">
-            {% for r in resultado.resultados %}<option value="{{ loop.index0 }}" {% if loop.index0 == compra.favorita %}selected{% endif %}>{{ loop.index }} · {{ r.proposta.fornecedor }} · {{ pagamentos[r.proposta.pagamento] }}</option>{% endfor %}
+            {% for r in resultado.resultados %}<option value="{{ loop.index0 }}" {% if loop.index0 == compra.favorita %}selected{% endif %}>{{ loop.index }} · {{ r.proposta.fornecedor }} · {{ nomes_cartoes[r.proposta.cartao_id] if r.proposta.cartao_id else pagamentos[r.proposta.pagamento] }}</option>{% endfor %}
         </select></label>
     </div>
     <div style="height: 300px"><canvas id="compra-grafico" role="img" aria-label="Saldo original, saldo com a compra, reserva mínima e dias de risco"></canvas></div>
@@ -77,11 +77,14 @@
     {% for r in resultado.resultados %}
         {% set i = loop.index0 %}{% set p = r.proposta %}
         <details id="proposta-resultado-{{ i }}" class="card shadow-sm" {% if i == compra.favorita %}open{% endif %}>
-            <summary class="card-header bg-white py-3 fw-semibold">{{ p.fornecedor }} · {{ pagamentos[p.pagamento] }} {{ status(r.classificacao) }}</summary>
+            <summary class="card-header bg-white py-3 fw-semibold">{{ p.fornecedor }} · {{ nomes_cartoes[p.cartao_id] if p.cartao_id else pagamentos[p.pagamento] }} {{ status(r.classificacao) }}</summary>
             <div class="card-body">
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
                     <p class="mb-0">Cenário original {{ status(r.classificacao_base) }}</p>{{ audit.abrir('compra-composicao-' ~ i) }}
                 </div>
+                {% if p.cartao_id %}
+                <p class="small">Primeiro vencimento {{ ui.data(p.parcelas[0].data if p.parcelas else p.data_credito) }} · {{ 'Vencimento manual' if p.vencimento_manual else 'Calendário do cartão' }} · {{ 'Compra incluída na estimativa' if p.incluida_estimativa else 'Compra adicional ao orçamento' }}</p>
+                {% endif %}
                 <ul class="small mb-3">
                     {% for motivo in r.classificacao.motivos %}<li>{{ motivo }}</li>{% endfor %}
                     {% if r.cruzamentos_novos.negativo %}<li>A compra antecipa ou cria o primeiro saldo negativo.</li>{% endif %}

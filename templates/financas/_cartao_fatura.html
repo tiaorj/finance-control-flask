@@ -1,0 +1,27 @@
+{% import 'financas/_controles.html' as ui with context %}
+{% macro resumo(f) %}
+<dl class="row mb-0">
+{% for label, valor in [('Estimativa original', f.original), ('Estimativa vigente', f.estimativa), ('Compras e ajustes incluídos', f.incluido), ('Compras e ajustes adicionais', f.incremental), ('Total detalhado', f.conhecido), ('Saldo sem detalhamento', f.nao_detalhado), ('Total oficial', f.oficial), ('Diferença oficial × original', f.diferenca), ('Fatura considerada', f.total), ('Pagamento registrado', f.pago), ('Saldo a pagar', f.restante)] %}
+<dt class="col-7">{{ label }}</dt><dd class="col-5 text-end">{{ ui.dinheiro(valor) if valor is not none else '—' }}{% if label == 'Diferença oficial × original' and f.percentual is not none %} ({{ f.percentual|formato_real }}%){% endif %}</dd>
+{% endfor %}
+</dl>
+{% if f.divergencia %}<p class="text-warning-emphasis">O detalhamento excede o oficial em {{ ui.dinheiro(f.divergencia) }}.</p>{% endif %}
+{% if f.excesso %}<p class="text-warning-emphasis">O detalhamento excede a estimativa em {{ ui.dinheiro(f.excesso) }}.</p>{% endif %}
+{% endmacro %}
+{% macro modal(alvo, f) %}
+<div class="modal fade" id="{{ alvo }}" tabindex="-1" aria-labelledby="{{ alvo }}Titulo" aria-hidden="true">
+<div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
+<div class="modal-header"><h2 class="modal-title h5 text-break" id="{{ alvo }}Titulo">{{ f.cartao.Nome }} · {{ f.mes.strftime('%m/%Y') }}</h2><button type="button" class="btn-close flex-shrink-0" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+<div class="modal-body">
+<p>Fechamento {{ ui.data(f.fechamento) }} · Vencimento {{ ui.data(f.vencimento) }} · <span class="badge text-bg-{{ f.cor }}">{{ f.status }}</span></p>
+<p>Detalhamento {{ 'completo' if f.registro and f.registro.Detalhada else ('parcial' if f.componentes else 'por estimativa') }}</p>
+{{ resumo(f) }}
+{% if f.lancamento %}<p>Obrigação financeira #{{ f.lancamento.LancamentoId }}{% if f.pagamento %} · Baixa em {{ ui.data(f.pagamento) }}{% endif %}</p>
+{% else %}<p>Recorrência #{{ f.cartao.RecorrenciaId }}{% if f.ignorada %} · Ocorrência ignorada{% endif %}</p>{% endif %}
+{% if f.ambiguo %}<p>Confirme o lançamento da fatura antes de usar o detalhamento na projeção.</p>{% endif %}
+<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Descrição</th><th>Origem</th><th>Tratamento</th><th class="text-end">Valor</th></tr></thead><tbody>
+{% for p in f.componentes %}<tr><td>{{ p.descricao }}</td><td>{{ p.origem }}{% if p.id %} #{{ p.id }}{% endif %}</td><td>{{ 'Já incluído' if p.incluida else 'Adicional' }}</td><td class="text-end">{{ ui.dinheiro(p.valor) }}</td></tr>
+{% else %}<tr><td colspan="4">Sem compras ou ajustes detalhados.</td></tr>{% endfor %}
+</tbody></table></div>
+</div></div></div></div>
+{% endmacro %}

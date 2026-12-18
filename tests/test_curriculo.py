@@ -46,6 +46,7 @@ class CurriculoTest(unittest.TestCase):
         self.login()
         db = MagicMock()
         cursor = db.return_value.__enter__.return_value
+        self.enterContext(patch('services.financeiro.cartoes_dados.esquema_cartoes', return_value=False))
         cursor.fetchone.return_value = SimpleNamespace(SaldoAtual=0, RendasRecebidas=0,
                                                        RendasAReceber=0, ContasPendentes=0)
         cursor.fetchall.return_value = []

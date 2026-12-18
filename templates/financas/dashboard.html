@@ -504,6 +504,42 @@
         </div>
 
         {{ composicao.modal('composicaoSaldoPrevisto', 'Composição do saldo previsto', composicao_card) }}
+        {% if faturas_cartoes %}
+        {% import 'financas/_cartao_fatura.html' as cartao_ui %}
+        <section class="card card-body my-3">
+            <div class="d-flex flex-wrap justify-content-between gap-2">
+                <h2 class="h5">Faturas de cartão</h2>
+                <a href="{{ url_for('cartoes.index', visao=visao_financeira) }}">Cartões de crédito</a>
+            </div>
+            <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Cartão</th><th>Vencimento</th><th>Situação</th><th class="text-end">Saldo a pagar</th><th><span class="visually-hidden">Ações</span></th></tr></thead>
+                <tbody>{% for f in faturas_cartoes %}<tr>
+                    <td>{{ f.cartao.Nome }}</td><td>{{ f.vencimento.strftime('%d/%m/%Y') }}</td>
+                    <td><span class="badge text-bg-{{ f.cor }}">{{ f.status }}</span></td><td class="text-end">{{ dinheiro(f.restante) }}</td>
+                    <td>{% if f.cartao.UsuarioId == titular_financeiro %}
+                        <a class="me-2" href="{{ url_for('cartoes.detalhe', id=f.cartao.CartaoId, mes=f.mes.strftime('%Y-%m')) }}">Abrir fatura</a>
+                        {% if f.restante and not f.ambiguo and not f.ignorada %}
+                        <details class="mb-1"><summary>Pagar fatura</summary>
+                            <form method="post" action="{{ url_for('cartoes.fatura', id=f.cartao.CartaoId) }}" class="d-flex flex-wrap gap-2 align-items-end">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="mes" value="{{ f.mes.strftime('%Y-%m') }}">
+                                <input type="hidden" name="acao" value="pagar">
+                                <input type="hidden" name="retorno" value="dashboard">
+                                <label class="small">Data efetiva<input class="form-control form-control-sm" type="date" name="data_pagamento" required value="{{ hoje_financeiro }}" max="{{ hoje_financeiro }}"></label>
+                                <label class="small">Carteira<select class="form-select form-select-sm" name="carteira"><option value="">Padrão da fatura ou do cartão</option>
+                                    {% for c in carteiras %}<option value="{{ c.CarteiraId }}">{{ c.Nome }}</option>{% endfor %}
+                                </select></label>
+                                <button class="btn btn-sm btn-primary">Quitar {{ dinheiro(f.restante) }}</button>
+                            </form>
+                        </details>
+                        {% endif %}
+                        {% endif %}
+                        {{ composicao.abrir('faturaPainel' ~ loop.index) }}</td>
+                </tr>{% endfor %}</tbody>
+            </table></div>
+        </section>
+        {% for f in faturas_cartoes %}{{ cartao_ui.modal('faturaPainel' ~ loop.index, f) }}{% endfor %}
+        {% endif %}
         {{ composicao.modal('composicaoResumoPlanejamento', 'Composição do planejamento em 30 dias', resumo_planejamento.composicao, resumo_planejamento.receitas_excluidas) }}
 
         {% if resumo_carteiras.ativas %}
@@ -654,6 +690,7 @@
                     </thead>
                     <tbody>
                         {% for l in lancamentos %}
+                            {% set f = faturas_por_lancamento.get(l.LancamentoId) if faturas_por_lancamento is defined else none %}
                             <tr data-lancamento data-pago="{{ 1 if l.Pago else 0 }}" data-descricao="{{ l.Descricao|e }}">
                                 <td class="ps-3">
                                     <span class="badge rounded-pill" style="background-color: {{ l.CorHex or '#6c757d' }};">
@@ -673,9 +710,11 @@
                                         </span>
                                     {% endif %}
                                 </td>
-                                <td>{{ l.DataVencimento.strftime('%d/%m/%Y') if l.DataVencimento else '-' }}</td>
+                                <td>{{ f.vencimento.strftime('%d/%m/%Y') if f else (l.DataVencimento.strftime('%d/%m/%Y') if l.DataVencimento else '-') }}</td>
                                 <td class="text-end text-muted lancamento-valor-col">
-                                    {% if not l.Pago %}
+                                    {% if f %}
+                                        {{ dinheiro(f.total) }}
+                                    {% elif not l.Pago %}
                                         <button id="display-estimado-{{ l.LancamentoId }}"
                                                 type="button"
                                                 onclick="habilitarEdicaoEstimado({{ l.LancamentoId }})"
@@ -728,10 +767,14 @@
                                 </td>
                                 <td class="text-center">
                                     <div class="lancamento-row-actions">
+                                        {% if f %}
+                                        {% if f.cartao.UsuarioId == titular_financeiro %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('cartoes.detalhe', id=f.cartao.CartaoId, mes=f.mes.strftime('%Y-%m')) }}">Fatura</a>{% endif %}
+                                        {% else %}
                                         {{ botao_editar_lancamento(l) }}
                                         <button type="button" class="btn btn-sm btn-outline-danger border-0" onclick="deletarGasto({{ l.LancamentoId }})" title="Excluir">
                                             <i class="bi bi-trash"></i>
                                         </button>
+                                        {% endif %}
                                     </div>
                                 </td>
                             </tr>
@@ -747,6 +790,7 @@
             <div class="lancamentos-mobile">
                 {% if lancamentos %}
                     {% for l in lancamentos %}
+                        {% set f = faturas_por_lancamento.get(l.LancamentoId) if faturas_por_lancamento is defined else none %}
                         <div class="lancamento-mobile-card" data-lancamento data-pago="{{ 1 if l.Pago else 0 }}" data-descricao="{{ l.Descricao|e }}">
                             <div class="d-flex align-items-start justify-content-between gap-2">
                                 <div class="lancamento-card-title">
@@ -771,7 +815,7 @@
                                 <div class="lancamento-card-metric">
                                     <div class="lancamento-field-label">Vencimento</div>
                                     <div class="lancamento-field-value">
-                                        {{ l.DataVencimento.strftime('%d/%m/%Y') if l.DataVencimento else '-' }}
+                                        {{ f.vencimento.strftime('%d/%m/%Y') if f else (l.DataVencimento.strftime('%d/%m/%Y') if l.DataVencimento else '-') }}
                                     </div>
                                 </div>
                                 <div class="lancamento-card-metric">
@@ -783,7 +827,9 @@
                                 <div class="lancamento-card-metric">
                                     <div class="lancamento-field-label">Valor estimado</div>
                                     <div class="lancamento-field-value">
-                                        {% if not l.Pago %}
+                                        {% if f %}
+                                            {{ dinheiro(f.total) }}
+                                        {% elif not l.Pago %}
                                             <button id="display-estimado-mobile-{{ l.LancamentoId }}"
                                                     type="button"
                                                     onclick="habilitarEdicaoEstimado({{ l.LancamentoId }}, 'mobile')"
@@ -838,10 +884,14 @@
                             </div>
 
                             <div class="lancamento-actions">
+                                {% if f %}
+                                {% if f.cartao.UsuarioId == titular_financeiro %}<a class="btn btn-outline-primary fw-bold touch-btn" href="{{ url_for('cartoes.detalhe', id=f.cartao.CartaoId, mes=f.mes.strftime('%Y-%m')) }}">Fatura</a>{% endif %}
+                                {% else %}
                                 {{ botao_editar_lancamento(l, 'btn btn-outline-primary fw-bold touch-btn', 'Editar') }}
                                 <button type="button" class="btn btn-outline-danger fw-bold touch-btn" onclick="deletarGasto({{ l.LancamentoId }})">
                                     <i class="bi bi-trash me-1"></i>Excluir
                                 </button>
+                                {% endif %}
                             </div>
                         </div>
                     {% endfor %}

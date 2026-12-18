@@ -19,6 +19,9 @@ from routes import financas
 
 class CursorTeste:
     def __init__(self, conn):
+        conn.create_function('OBJECT_ID', 2, lambda nome, _: (
+            1 if conn.execute('SELECT 1 FROM sqlite_master WHERE name = ?', (nome.split('.')[-1],)).fetchone() else None
+        ))
         self.cursor = conn.cursor()
 
     @property

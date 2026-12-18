@@ -24,6 +24,57 @@
     font-size: 1.75rem;
 }
 
+/* Mantém as tabelas financeiras largas dentro da região rolável. */
+.cartoes-tabela {
+    contain: inline-size;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.cartoes-tabela:focus-visible {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: 2px;
+}
+
+@media (max-width: 767.98px) {
+    .cartoes-tabela-adaptavel table,
+    .cartoes-tabela-adaptavel tbody {
+        display: block;
+    }
+
+    .cartoes-tabela-adaptavel thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+    }
+
+    .cartoes-tabela-adaptavel tbody tr {
+        display: block;
+        border: 1px solid var(--bs-border-color);
+        border-radius: var(--bs-border-radius);
+        margin-bottom: .75rem;
+    }
+
+    .cartoes-tabela-adaptavel tbody td {
+        display: flex;
+        gap: .5rem;
+        justify-content: space-between;
+        align-items: flex-start;
+        overflow-wrap: anywhere;
+        padding: .5rem .65rem;
+        text-align: end;
+    }
+
+    .cartoes-tabela-adaptavel tbody td[data-rotulo]::before {
+        content: attr(data-rotulo);
+        flex: 0 0 46%;
+        font-weight: 600;
+        text-align: start;
+    }
+}
+
 .finance-toolbar-actions {
     flex-wrap: wrap;
     gap: .5rem;

@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% block content %}
+<div class="container py-4">
+<a href="{{ url_for('cartoes.index') }}">Cartões de crédito</a>
+<h1 class="h3 mt-2">{{ 'Editar cartão' if cartao else 'Cadastrar cartão' }}</h1>
+<form method="post" class="card card-body" data-loading-text="Salvando…">{{ ui.csrf() }}
+{% macro dado(nome, atributo, padrao='') %}{{ request.form[nome] if nome in request.form else (cartao[atributo] if cartao and cartao[atributo] is not none else padrao) }}{% endmacro %}
+<div class="row g-3">
+{{ ui.campo('nome', 'Nome', 'text', dado('nome','Nome'), required=true, maxlength=100) }}
+{{ ui.campo('instituicao', 'Instituição', 'text', dado('instituicao','Instituicao'), required=true, maxlength=100) }}
+{{ ui.campo('bandeira', 'Bandeira', 'text', dado('bandeira','Bandeira'), maxlength=40) }}
+{{ ui.campo('digitos', 'Últimos quatro dígitos', 'text', dado('digitos','UltimosDigitos'), maxlength=4, inputmode='numeric', pattern='[0-9]{4}') }}
+{{ ui.campo('cor', 'Cor', 'color', dado('cor','Cor','#155e75'), required=true) }}
+{{ ui.campo('limite', 'Limite total (R$)', 'number', dado('limite','Limite'), required=true, min='0.01', step='0.01') }}
+{{ ui.campo('fechamento', 'Dia do fechamento', 'number', dado('fechamento','DiaFechamento'), required=true, min=1, max=31) }}
+{{ ui.campo('vencimento', 'Dia do vencimento', 'number', dado('vencimento','DiaVencimento'), required=true, min=1, max=31) }}
+{{ ui.campo('estimativa', 'Estimativa mensal (R$)', 'number', dado('estimativa','Estimativa',0), required=true, min=0, step='0.01') }}
+{{ ui.campo('disponivel', 'Disponível informado (R$)', 'number', dado('disponivel','DisponivelInformado'), min=0, step='0.01') }}
+{{ ui.campo('data_limite', 'Data do limite informado', 'date', dado('data_limite','DataLimite'), max=hoje) }}
+<label class="col-md-4 small fw-bold">Categoria<select class="form-select mt-1" name="categoria" required>
+{% for c in categorias %}<option value="{{ c.CategoriaId }}" {{ 'selected' if dado('categoria','CategoriaId')|int == c.CategoriaId }}>{{ c.Nome }}</option>{% endfor %}
+</select></label>
+<label class="col-md-4 small fw-bold">Carteira padrão<select class="form-select mt-1" name="carteira"><option value="">Escolher na baixa</option>
+{% for c in carteiras %}<option value="{{ c.CarteiraId }}" {{ 'selected' if dado('carteira','CarteiraId')|int == c.CarteiraId }}>{{ c.Nome }}</option>{% endfor %}
+</select></label>
+{% if not cartao %}<label class="col-md-8 small fw-bold">Recorrência da fatura<select class="form-select mt-1" name="recorrencia"><option value="">Criar recorrência mensal</option>
+{% for r in regras if not r.CartaoVinculado %}<option value="{{ r.LancamentoRecorrenteId }}" {{ 'selected' if dado('recorrencia','RecorrenciaId')|int == r.LancamentoRecorrenteId }}>{{ r.Descricao }} · {{ ui.dinheiro(r.ValorEstimado) }} · {{ r.Categoria or 'Sem categoria' }} · {{ 'Ativa' if r.Ativa else 'Inativa' }}</option>{% endfor %}
+</select></label>{% endif %}
+<label class="col-md-8 small fw-bold">Observações<textarea class="form-control mt-1" name="observacoes" maxlength="1000">{{ dado('observacoes','Observacoes') }}</textarea></label>
+<label class="col-md-4 align-self-center"><input class="form-check-input" type="checkbox" name="ativo" value="1" {{ 'checked' if (request.form.get('ativo') == '1' if request.method == 'POST' else not cartao or cartao.Ativo) }}> Cartão ativo</label>
+</div>
+{% if previa %}
+<div class="alert alert-info mt-3">
+{% if previa.regra %}<strong>{{ previa.regra.Descricao }}</strong> · {{ previa.regra.Categoria or 'Sem categoria' }} · Dia {{ previa.regra.DiaVencimento }} · {{ 'Ativa' if previa.regra.Ativa else 'Inativa' }}
+<p>Os lançamentos históricos serão mantidos. A estimativa inicial do cartão vem da recorrência escolhida.</p>
+<p>Próximas ocorrências da regra{% for d in previa.ocorrencias %}{{ ' · ' }}{{ ui.data(d) }}{% else %} · nenhuma nos próximos 60 meses{% endfor %}.</p>
+{% if previa.lancamentos %}
+<h2 class="h6" id="lancamentos-previa">Lançamentos já vinculados à recorrência</h2>
+<div class="table-responsive cartoes-tabela" role="region" aria-labelledby="lancamentos-previa" tabindex="0"><table class="table table-sm align-middle">
+<thead><tr><th>Competência</th><th>Lançamento</th><th>Vencimento</th><th>Estimativa</th><th>Pagamento</th></tr></thead>
+<tbody>{% for l in previa.lancamentos %}<tr>
+    <td>{{ '%02d/%d'|format(l.MesReferencia, l.AnoReferencia) }}</td><td>#{{ l.LancamentoId }} · {{ l.Descricao }}</td>
+    <td>{{ ui.data(l.DataVencimento) }}</td><td class="text-nowrap">{{ ui.dinheiro(l.ValorEstimado) }}</td>
+    <td>{% if l.Pago or l.DataPagamento %}{{ ui.dinheiro(l.ValorReal) }} · {{ ui.data(l.DataPagamento) }}{% else %}Pendente{% endif %}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% else %}<p>Será criada uma recorrência mensal na categoria escolhida.</p>{% endif %}
+<p>Estimativa inicial de {{ ui.dinheiro(previa.estimativa) }}. Próximos ciclos pelo calendário informado:</p>
+<ul>{% for inicio, fecha, vence in previa.ciclos %}<li>Fecha em {{ ui.data(fecha) }} e vence em {{ ui.data(vence) }}</li>{% endfor %}</ul>
+<label><input class="form-check-input" type="checkbox" name="confirmar" value="1" required> Confirmo a vinculação e os dados do cartão</label>
+</div>{% endif %}
+<div class="mt-3"><button class="btn btn-primary">{{ 'Salvar cartão' if cartao or previa else 'Conferir recorrência e ciclos' }}</button></div>
+</form></div>
+{% endblock %}

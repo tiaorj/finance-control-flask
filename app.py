@@ -19,6 +19,7 @@ from routes.formacao import formacao_bp
 from config import Config
 from routes.financas import financas_bp, financas_legacy_bp
 from routes.compras import compras_bp
+from routes.cartoes import cartoes_bp
 from routes.assinaturas import assinaturas_bp
 from routes.metas import metas_bp
 from routes.tarefas import tarefas_bp
@@ -93,6 +94,7 @@ app.register_blueprint(experiencias_bp)
 app.register_blueprint(formacao_bp)
 app.register_blueprint(financas_bp)
 app.register_blueprint(compras_bp)
+app.register_blueprint(cartoes_bp)
 app.register_blueprint(financas_legacy_bp)
 app.register_blueprint(assinaturas_bp)
 app.register_blueprint(metas_bp)

@@ -65,7 +65,9 @@
         const campo = (card, nome) => card.querySelector('[data-campo="' + nome + '"]');
 
         function ler(card) {
-            const dados = Object.fromEntries(Array.from(card.querySelectorAll('[data-campo]'), e => [e.dataset.campo, e.value]));
+            const dados = Object.fromEntries(Array.from(card.querySelectorAll('[data-campo]'), e => [
+                e.dataset.campo, e.type === 'checkbox' && !e.checked ? '' : e.value
+            ]));
             dados.personalizado = card.dataset.personalizado === '1';
             dados.parcelas = dados.personalizado ? Array.from(card.querySelectorAll('tbody tr'), tr => ({
                 data: tr.querySelector('[type="date"]').value, valor: tr.querySelector('[inputmode="decimal"]').value
@@ -105,6 +107,8 @@
         function atualizar(card) {
             const dados = ler(card);
             const parcelado = dados.modo === 'parcelado';
+            const cartao = Boolean(dados.cartao_id);
+            const manual = !cartao || Boolean(dados.vencimento_manual);
             card.querySelectorAll('[data-parcelado]').forEach(area => {
                 area.hidden = !parcelado;
                 area.querySelectorAll('input,select').forEach(input => { input.disabled = !parcelado; });
@@ -114,7 +118,12 @@
             card.querySelector('[data-acao="regular"]').hidden = !dados.personalizado;
             campo(card, 'quantidade').readOnly = dados.personalizado;
             campo(card, 'primeira').readOnly = dados.personalizado;
-            campo(card, 'primeira').required = parcelado && !dados.personalizado;
+            const mostrarPrimeira = manual && (parcelado || cartao);
+            card.querySelector('[data-primeira]').hidden = !mostrarPrimeira;
+            campo(card, 'primeira').disabled = !mostrarPrimeira;
+            campo(card, 'primeira').required = mostrarPrimeira && !dados.personalizado;
+            card.querySelectorAll('[data-condicao-cartao]').forEach(area => { area.hidden = !cartao; });
+            if (cartao) campo(card, 'pagamento').value = 'credito';
             campo(card, 'valor_parcela').required = parcelado && !dados.personalizado;
             campo(card, 'data_entrada').required = parcelado && (centavos(dados.entrada) ?? 0n) > 0n;
             const parcelas = parcelasAtuais(dados);
@@ -136,7 +145,8 @@
             const card = modelo.content.firstElementChild.cloneNode(true);
             Object.entries(dados).forEach(([nome, valor]) => {
                 const controle = campo(card, nome);
-                if (controle) controle.value = valor;
+                if (controle?.type === 'checkbox') controle.checked = String(valor) === '1';
+                else if (controle) controle.value = valor;
             });
             lista.append(card);
             tabela(card, dados.personalizado ? dados.parcelas : []);
@@ -189,7 +199,9 @@
                     ? reconciliar(existentes, dados.total_loja, dados.entrada, dados.tipo_total)
                     : existentes;
                 if (!novos?.length) {
-                    aviso.textContent = 'Confira o primeiro vencimento, a quantidade e o valor das parcelas. A última parcela ajustada precisa ficar positiva.';
+                    aviso.textContent = dados.cartao_id && !dados.vencimento_manual
+                        ? 'Informe um vencimento manual para editar o cronograma. Em modo automático, a análise usa as faturas do cartão.'
+                        : 'Confira o primeiro vencimento, a quantidade e o valor das parcelas. A última parcela ajustada precisa ficar positiva.';
                     return;
                 }
                 tabela(card, novos);

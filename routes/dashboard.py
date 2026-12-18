@@ -16,6 +16,7 @@ from routes.financas import (
     sincronizar_rendas_recorrentes_periodo,
 )
 from services.financeiro.calculos import dinheiro
+from services.financeiro.cartoes_dados import contexto_cartoes, faturas_periodo
 from services.financeiro.fluxo_caixa import resumo_competencia
 from services.financeiro.projecoes import comparar_cenarios, composicao_mensal
 from services.financeiro.reservas import obter_reserva
@@ -112,6 +113,24 @@ def index():
                     ORDER BY L.DataVencimento ASC
                 """, tuple(usuarios_financeiro))
                 proximas_contas = cursor.fetchall()
+                hoje_local = hoje.date()
+                faturas = faturas_periodo(contexto_cartoes(cursor, usuarios_financeiro),
+                                         hoje_local, hoje_local + timedelta(days=30), hoje_local, anteriores=True)
+                faturas_por_obrigacao = {f['lancamento'].LancamentoId: f for f in faturas if f['lancamento']}
+                if faturas_por_obrigacao:
+                    contas = []
+                    for c in proximas_contas:
+                        fatura = faturas_por_obrigacao.get(c.LancamentoId)
+                        if fatura and not fatura['restante']:
+                            continue
+                        contas.append(dict(
+                            LancamentoId=c.LancamentoId, Descricao=c.Descricao, UsuarioId=c.UsuarioId,
+                            CategoriaNome=c.CategoriaNome, DataPagamento=c.DataPagamento,
+                            DataVencimento=fatura['vencimento'] if fatura else c.DataVencimento,
+                            ValorPendente=fatura['restante'] if fatura else c.ValorPendente,
+                        ))
+                    proximas_contas = contas
+                    proximas_contas.sort(key=lambda c: c['DataVencimento'] or hoje_local)
 
                 saldo_atual = resumo_planejamento['inicial']
                 composicao_card = composicao_mensal(

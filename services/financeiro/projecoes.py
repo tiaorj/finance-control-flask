@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from helpers.sql import placeholders_sql
 from services.financeiro.calculos import ZERO, dinheiro, restante_renda
+from services.financeiro.cartoes_dados import ajustar_eventos_cartoes
 from services.financeiro.fluxo_caixa import bloquear_usuario, fontes_saldo_disponivel
 from services.financeiro.recorrencias import (
     data_recebimento_recorrente, data_vencimento_assinatura, data_vencimento_recorrente,
@@ -177,6 +178,7 @@ def carregar_eventos(cursor, ids, inicio, fim, *, receitas_excluidas=None, dupli
     if receitas_excluidas is not None:
         _identificar_origens(receitas_excluidas, vinculados)
         receitas_excluidas[:] = _sem_duplicados_exatos(receitas_excluidas, duplicados)
+    eventos = ajustar_eventos_cartoes(cursor, ids, eventos, inicio, fim, duplicados=duplicados)
     return _sem_duplicados_exatos(eventos, duplicados)
 
 
@@ -240,6 +242,8 @@ def composicao_mensal(cursor, ids, competencia, saldo_inicial):
             _mapear_vinculos(mapa, linhas, materializados, tabela)
     _identificar_origens(eventos, mapa)
     duplicados = []
+    eventos = ajustar_eventos_cartoes(cursor, ids, eventos, competencia, competencia,
+                                      mensal=True, duplicados=duplicados)
     dados = composicao(saldo_inicial, _sem_duplicados_exatos(eventos, duplicados))
     dados['duplicados'] = duplicados
     return dados

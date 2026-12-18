@@ -43,6 +43,11 @@ class Proposta:
     tipo_total: str
     valor_padrao: Decimal
     cronograma_personalizado: bool
+    cartao_id: int | None = None
+    incluida_estimativa: bool = False
+    vencimento_manual: bool = False
+    ciclo_tardio: bool = False
+    data_credito: date | None = None
 
     @property
     def total_parcelas(self):
@@ -100,7 +105,7 @@ def _valor(valor, rotulo, opcional=False):
 
 
 def _inteiro(valor, minimo, maximo, nome):
-    if not re.fullmatch(r'[0-9]{1,4}', str(valor)) or not minimo <= int(valor) <= maximo:
+    if not re.fullmatch(r'[0-9]{1,10}', str(valor)) or not minimo <= int(valor) <= maximo:
         raise ValueError(f'Informe {nome} entre {minimo} e {maximo}.')
     return int(valor)
 
@@ -144,6 +149,11 @@ def _proposta(dados, compra, hoje, limite):
                                     _valor(p.get('valor'), 'o valor da parcela')) for p in itens)
             if any(p.data > q.data for p, q in zip(parcelas, parcelas[1:])):
                 raise ValueError('Ordene as parcelas por vencimento.')
+        elif dados.get('datas_cartao'):
+            datas = dados['datas_cartao']
+            if len(datas) != n:
+                raise ValueError('O cronograma do cartão deve ter todos os vencimentos.')
+            parcelas = tuple(Parcela(_data(d, minimo, limite, 'parcela do cartão'), valor_padrao) for d in datas)
         else:
             primeira = _data(dados.get('primeira'), minimo, limite, 'primeira parcela')
             if somar_meses(primeira, n - 1) > limite:
@@ -151,8 +161,13 @@ def _proposta(dados, compra, hoje, limite):
             parcelas = tuple(Parcela(somar_meses(primeira, i), valor_padrao) for i in range(n))
         if any(not p.valor for p in parcelas):
             raise ValueError('Cada parcela deve ser maior que zero.')
+    cartao = _inteiro(dados.get('cartao_id'), 1, 2147483647, 'o cartão') if dados.get('cartao_id') else None
+    credito = _data(dados['data_credito'], compra, limite, 'vencimento do cartão') if dados.get('data_credito') else None
     return Proposta(fornecedor, pagamento, modo, vista, entrada, data_entrada, parcelas,
-                    total_loja, tipo_total, valor_padrao, personalizado)
+                    total_loja, tipo_total, valor_padrao, personalizado, cartao,
+                    bool(cartao and dados.get('incluida_estimativa') == '1'),
+                    personalizado or dados.get('vencimento_manual') == '1',
+                    dados.get('ciclo_tardio') == '1', credito)
 
 
 def ler_compra(dados, hoje, reserva_padrao):
@@ -218,14 +233,15 @@ def ler_compra(dados, hoje, reserva_padrao):
 
 def eventos_compra(compra, proposta):
     if not proposta.parcelas:
-        pagamentos = [(compra.data, proposta.vista, 'À vista')]
+        pagamentos = [(proposta.data_credito or compra.data, proposta.vista, 'À vista')]
     else:
         pagamentos = [(p.data, p.valor, f'Parcela {i}/{len(proposta.parcelas)}')
                       for i, p in enumerate(proposta.parcelas, 1)]
         if proposta.entrada:
             pagamentos.insert(0, (proposta.data_entrada, proposta.entrada, 'Entrada'))
     return [Evento(dia, -valor, 'despesa', 'Simulação de compra', dia.replace(day=1),
-                   f'{tipo} · {compra.nome} · {proposta.fornecedor}', dia)
+                   f'{tipo} · {compra.nome} · {proposta.fornecedor}', dia,
+                   regra_id=proposta.cartao_id, fonte_regra='FIN_Cartoes' if proposta.cartao_id else None)
             for dia, valor, tipo in pagamentos if valor]
 
 
@@ -243,10 +259,11 @@ def deslocar_proposta(compra, proposta, destino):
         parcelas = tuple(replace(p, data=somar_meses(primeira, i)) for i, p in enumerate(proposta.parcelas))
     else:
         parcelas = ()
-    return replace(proposta, data_entrada=entrada, parcelas=parcelas)
+    credito = proposta.data_credito + delta if proposta.data_credito else None
+    return replace(proposta, data_entrada=entrada, parcelas=parcelas, data_credito=credito)
 
 
-def horizonte(compra, hoje):
+def horizonte(compra, hoje, cartoes=None):
     limite = somar_meses(hoje, 60)
     ultima = max([compra.data] + [e.dia for p in compra.propostas for e in eventos_compra(compra, p)])
     variantes = []
@@ -256,10 +273,14 @@ def horizonte(compra, hoje):
             datas.add(compra.data_alternativa)
         for dia in sorted(datas):
             proposta = deslocar_proposta(compra, compra.propostas[compra.favorita], dia)
+            if cartoes:
+                proposta = cartoes.reposicionar(proposta, dia)
             dias = [e.dia for e in eventos_compra(replace(compra, data=dia), proposta)]
             motivo = None
             if min(dias) < hoje or max(dias) > limite:
                 motivo = 'O cronograma deslocado tem vencimentos fora do período suportado.'
+            elif proposta.parcelas and proposta.data_entrada and proposta.data_entrada > proposta.parcelas[0].data:
+                motivo = 'O vencimento da primeira parcela ficou antes da data da entrada.'
             else:
                 ultima = max(ultima, max(dias))
             variantes.append((dia, proposta, motivo))
@@ -512,15 +533,19 @@ def entrada_maxima(compra, proposta, base, eventos_base, fim, hoje, qualidade):
                 motivo='Estima a maior entrada em centavos que preserva a reserva em todos os dias, recalculando as prestações.')
 
 
-def analisar(compra, panorama, hoje, fim, variantes=(), efetivos=()):
+def analisar(compra, panorama, hoje, fim, variantes=(), efetivos=(), cartoes=None):
     """Calcula todas as propostas sobre o mesmo conjunto de dados, sem gravar lançamentos."""
     base = panorama
     eventos_base = [linha['evento'] for linha in base['composicao']['eventos']]
     fontes = base['composicao'].get('fontes', [])
     qualidade = cobertura(base, efetivos, fontes, compra.cobertura_confirmada)
+    def eventos_simulacao(compra, proposta):
+        eventos = eventos_compra(compra, proposta)
+        return cartoes.impacto(proposta, eventos) if cartoes else eventos
+
     resultados = []
     for proposta in compra.propostas:
-        eventos = eventos_compra(compra, proposta)
+        eventos = eventos_simulacao(compra, proposta)
         simulado = projetar(base['inicial'], eventos_base + eventos, hoje, fim, compra.reserva)
         simulado['composicao']['fontes'] = fontes
         resultados.append(_resultado(compra, proposta, base, eventos, simulado, qualidade))
@@ -530,7 +555,7 @@ def analisar(compra, panorama, hoje, fim, variantes=(), efetivos=()):
         if motivo:
             datas.append(dict(data=data, motivo=motivo))
             continue
-        eventos = eventos_compra(replace(compra, data=data), proposta)
+        eventos = eventos_simulacao(replace(compra, data=data), proposta)
         simulado = projetar(base['inicial'], eventos_base + eventos, hoje, fim, compra.reserva)
         simulado['composicao']['fontes'] = fontes
         classificacao = _classificar_proposta(compra, proposta, simulado, qualidade)
@@ -552,7 +577,7 @@ def analisar(compra, panorama, hoje, fim, variantes=(), efetivos=()):
     if compra.imprevisto:
         try:
             alterados, avisos = aplicar_imprevisto(eventos_base, compra.imprevisto)
-            projecao = projetar(base['inicial'], alterados + eventos_compra(compra, favorita), hoje, fim, compra.reserva)
+            projecao = projetar(base['inicial'], alterados + eventos_simulacao(compra, favorita), hoje, fim, compra.reserva)
             projecao['composicao']['fontes'] = fontes
             resposta['imprevisto'] = dict(
                 projecao=projecao, classificacao=_classificar_proposta(compra, favorita, projecao, qualidade),

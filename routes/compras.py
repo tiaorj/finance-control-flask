@@ -9,6 +9,8 @@ from database import get_db_cursor
 from helpers.modulos import usuario_tem_modulo
 from helpers.workspaces import usuarios_visiveis_financeiro
 from services.financeiro.calculos import hoje_financeiro
+from services.financeiro.cartoes_dados import contexto_cartoes
+from services.financeiro.cartoes_simulacao import CartoesSimulacao
 from services.financeiro.compras import (
     IMPREVISTOS, MAX_PARCELAS, MAX_PROPOSTAS, PAGAMENTOS, analisar, horizonte, ler_compra,
 )
@@ -28,7 +30,8 @@ CAMPOS = (
     'meses_imprevisto', 'dias_atraso', 'receita_atrasada',
 )
 CAMPOS_PROPOSTA = ('fornecedor', 'pagamento', 'modo', 'vista', 'entrada', 'data_entrada',
-                   'quantidade', 'valor_parcela', 'primeira', 'total_loja', 'tipo_total')
+                   'quantidade', 'valor_parcela', 'primeira', 'total_loja', 'tipo_total',
+                   'cartao_id', 'incluida_estimativa', 'vencimento_manual', 'ciclo_tardio')
 
 
 @compras_bp.before_request
@@ -92,6 +95,7 @@ def index(id):
         if id is not None and not registro:
             abort(404)
         reserva_padrao = obter_reserva(cursor, usuario_id)
+        cartoes = CartoesSimulacao(contexto_cartoes(cursor, [usuario_id]), hoje)
         if registro:
             dados = json.loads(registro.Dados)
         else:
@@ -112,14 +116,14 @@ def index(id):
                     if acao != 'recalcular':
                         dados = ler_formulario()
                 parametros = dict(dados, cobertura_confirmada='') if acao == 'recalcular' else dados
-                compra = ler_compra(parametros, hoje, reserva_padrao)
-                fim, variantes = horizonte(compra, hoje)
+                compra = ler_compra(cartoes.preparar(parametros), hoje, reserva_padrao)
+                fim, variantes = horizonte(compra, hoje, cartoes)
                 familia = compra.visao == 'familia'
                 ids = (usuarios_visiveis_financeiro(cursor, usuario_id) if familia else []) or [usuario_id]
                 # O caixa da visão família segue a regra da F2, sempre individual.
                 base, _ = comparar_cenarios(cursor, ids, hoje, fim, compra.reserva, usuarios_saldo=[usuario_id])
                 efetivos = eventos_efetivos(cursor, ids, hoje.replace(day=1), hoje)
-                resultado = analisar(compra, base, hoje, fim, variantes, efetivos)
+                resultado = analisar(compra, base, hoje, fim, variantes, efetivos, cartoes)
                 if acao == 'salvar':
                     dados['nome'] = compra.nome
                     dados['reserva'] = str(compra.reserva)
@@ -140,9 +144,11 @@ def index(id):
                 flash(str(erro), 'warning')
         salvas = listar_simulacoes(cursor, usuario_id)
 
+    cartoes_ativos = [c['cartao'] for c in cartoes.contextos.values() if c['cartao'].Ativo]
     return render_template(
         'financas/compras.html', dados=dados, salvas=salvas, registro=registro,
         compra=compra, resultado=resultado, hoje=hoje, fim=fim, limite=somar_meses(hoje, 60),
+        cartoes=cartoes_ativos, nomes_cartoes={c.CartaoId: c.Nome for c in cartoes_ativos},
         pagamentos=PAGAMENTOS, imprevistos=IMPREVISTOS, max_propostas=MAX_PROPOSTAS, max_parcelas=MAX_PARCELAS,
     )
 

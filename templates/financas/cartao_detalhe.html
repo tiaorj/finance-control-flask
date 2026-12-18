@@ -1,0 +1,107 @@
+{% extends 'base.html' %}
+{% import 'financas/_controles.html' as ui with context %}
+{% import 'financas/_composicao.html' as audit %}
+{% import 'financas/_cartao_fatura.html' as ciclo %}
+{% macro ocultos(acao, mes) %}{{ ui.csrf() }}<input type="hidden" name="acao" value="{{ acao }}"><input type="hidden" name="mes" value="{{ mes.strftime('%Y-%m') }}">{% endmacro %}
+{% macro carteira() %}
+<label class="col-md-4 small fw-bold">Carteira<select name="carteira" class="form-select mt-1"><option value="">Padrão da fatura ou do cartão</option>
+{% for c in carteiras %}<option value="{{ c.CarteiraId }}">{{ c.Nome }}</option>{% endfor %}
+</select></label>
+{% endmacro %}
+{% block content %}
+<div class="container py-4">
+<a href="{{ url_for('cartoes.index') }}">Cartões de crédito</a>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 my-2"><h1 class="h3 mb-0">{{ cartao.Nome }} <small class="text-muted">{{ cartao.Instituicao }}</small></h1><a class="btn btn-outline-primary" href="{{ url_for('cartoes.editar', id=cartao.CartaoId) }}">Editar cartão</a></div>
+{% set fatura_url = url_for('cartoes.fatura', id=cartao.CartaoId) %}
+{% set compras_url = url_for('cartoes.compras', id=cartao.CartaoId) %}
+<section class="card card-body mb-4">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+<a class="btn btn-sm btn-outline-secondary" aria-label="Mês anterior" href="{{ url_for('cartoes.detalhe', id=cartao.CartaoId, mes=anterior.strftime('%Y-%m')) }}">‹</a>
+<h2 class="h5 mb-0">Fatura de {{ mes.strftime('%m/%Y') }}</h2>
+<a class="btn btn-sm btn-outline-secondary" aria-label="Próximo mês" href="{{ url_for('cartoes.detalhe', id=cartao.CartaoId, mes=proximo.strftime('%Y-%m')) }}">›</a>
+<span class="badge text-bg-{{ f.cor }}">{{ f.status }}</span>
+{{ audit.abrir('composicaoFatura') }}
+</div>
+<p>Início {{ ui.data(f.inicio) }} · Fechamento {{ ui.data(f.fechamento) }} · Vencimento {{ ui.data(f.vencimento) }} · {{ 'Datas confirmadas' if f.registro and f.registro.DatasConfirmadas else 'Datas a confirmar' }}</p>
+{{ ciclo.resumo(f) }}
+{% if f.ignorada %}<p class="alert alert-info">A ocorrência da recorrência está marcada como ignorada.</p>{% endif %}
+{% if f.ambiguo %}<p class="alert alert-warning">Há mais de um lançamento vinculado à recorrência neste mês. Selecione a obrigação correspondente à fatura.</p>{% endif %}
+{% if not f.lancamento and candidatos %}
+<details class="mt-3" {{ 'open' if f.ambiguo }}><summary>Associar lançamento existente</summary>
+<form method="post" action="{{ fatura_url }}" class="mt-2">{{ ocultos('associar', mes) }}
+<label class="d-block small fw-bold">Obrigação da fatura<select class="form-select mt-1" name="lancamento" required><option value="">Selecione pelo identificador</option>
+{% for l in candidatos %}<option value="{{ l.LancamentoId }}">#{{ l.LancamentoId }} · {{ l.Descricao }} · {{ ui.dinheiro(l.ValorEstimado) }}{{ ' · Pago' if l.Pago }}</option>{% endfor %}
+</select></label><button class="btn btn-sm btn-outline-primary mt-2">Associar</button></form></details>
+{% endif %}
+{% if f.status != 'Paga' and not f.pago and not f.ambiguo %}
+<details class="mt-3"><summary>Atualizar valores, datas ou fechamento</summary>
+<form method="post" action="{{ fatura_url }}" class="row g-3 mt-0">{{ ocultos('atualizar', mes) }}
+{{ ui.campo('inicio','Início','date',f.inicio,required=true) }}
+{{ ui.campo('fechamento','Fechamento','date',f.fechamento,required=true) }}
+{{ ui.campo('vencimento','Vencimento','date',f.vencimento,required=true) }}
+{{ ui.campo('estimativa','Estimativa específica (R$)','number',f.registro.EstimativaAtual if f.registro and f.registro.EstimativaAtual is not none else '',min=0,step='0.01') }}
+{{ ui.campo('oficial','Total oficial (R$)','number',f.oficial if f.oficial is not none else '',min=0,step='0.01') }}
+<div class="col-12 d-flex flex-wrap gap-3">
+<label><input class="form-check-input" name="datas_confirmadas" type="checkbox" value="1" {{ 'checked' if f.registro and f.registro.DatasConfirmadas }}> Datas confirmadas</label>
+<label><input class="form-check-input" name="fechada" type="checkbox" value="1" {{ 'checked' if f.fechada_flag }}> Fatura fechada</label>
+<label><input class="form-check-input" name="detalhada" type="checkbox" value="1" {{ 'checked' if f.registro and f.registro.Detalhada }}> Detalhamento completo</label>
+{% if f.fechada_flag %}<label><input class="form-check-input" name="confirmar" type="checkbox" value="1" required> Confirmo a alteração da fatura fechada</label>{% endif %}
+</div><div class="col-12"><button class="btn btn-outline-primary">Salvar fatura</button></div></form></details>
+{% endif %}
+{% if f.restante and not f.ambiguo and not f.ignorada %}
+<details class="mt-3"><summary>Registrar pagamento</summary>
+<form method="post" action="{{ fatura_url }}" class="row g-3 mt-0">{{ ui.csrf() }}<input type="hidden" name="mes" value="{{ mes.strftime('%Y-%m') }}">
+{{ ui.campo('data_pagamento','Data efetiva','date',hoje,required=true,max=hoje) }}{{ carteira() }}
+{{ ui.campo('valor','Total acumulado pago (R$), se parcial','number','',min='0.01',step='0.01') }}
+<div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-primary" name="acao" value="pagar">Quitar {{ ui.dinheiro(f.restante) }}</button><button class="btn btn-outline-primary" name="acao" value="parcial">Registrar total parcial</button></div>
+</form></details>{% endif %}
+{% if f.status == 'Paga' or f.pago %}
+<form method="post" action="{{ fatura_url }}" class="mt-3" onsubmit="return confirm('Estornar o pagamento desta fatura?')">{{ ocultos('estornar', mes) }}<button class="btn btn-sm btn-outline-danger">Estornar pagamento</button></form>{% endif %}
+</section>
+<section class="card card-body mb-4"><h2 class="h5">Compras e parcelamentos</h2>
+{% if cartao.Ativo %}
+<details class="mb-3"><summary>Cadastrar compra</summary>
+<form method="post" action="{{ compras_url }}" class="row g-3 mt-0">{{ ocultos('cadastrar', mes) }}
+{{ ui.campo('estabelecimento','Estabelecimento','text','',required=true,maxlength=120) }}
+{{ ui.campo('descricao','Descrição','text','',required=true,maxlength=160) }}
+<label class="col-md-4 small fw-bold">Categoria<select class="form-select mt-1" name="categoria" required>{% for c in categorias %}<option value="{{ c.CategoriaId }}" {{ 'selected' if c.CategoriaId == cartao.CategoriaId }}>{{ c.Nome }}</option>{% endfor %}</select></label>
+{{ ui.campo('data_compra','Data da compra','date',hoje,required=true,max=hoje) }}
+{{ ui.campo('total','Valor total (R$)','number','',required=true,min='0.01',step='0.01') }}
+{{ ui.campo('quantidade','Número de parcelas','number',1,required=true,min=1,max=60) }}
+{{ ui.campo('parcela','Valor padrão da parcela (R$)','number','',min='0.01',step='0.01') }}
+{{ ui.campo('parcela_atual','Primeira parcela a cadastrar','number',1,required=true,min=1,max=60) }}
+{{ ui.campo('primeira','Primeira fatura a detalhar','month','') }}
+<label class="col-md-8 small fw-bold">Observações<textarea class="form-control mt-1" name="observacoes" maxlength="1000"></textarea></label>
+<label class="col-md-4 align-self-center"><input type="checkbox" name="incluida" value="1" class="form-check-input"> Compra já incluída na estimativa</label>
+<p class="small text-muted mb-0">Preencha a competência para escolher uma fatura específica. Com o campo vazio, usa-se o calendário do cartão. A última parcela absorve o ajuste de centavos quando há valor padrão.</p>
+<div class="col-12"><button class="btn btn-primary">Cadastrar compra</button></div></form></details>
+{% endif %}
+{% for compra in compras %}
+{% set c = compra.dados %}
+<details class="border-top py-2"><summary>{{ c.Descricao }} · {{ c.Estabelecimento }} · {{ ui.dinheiro(c.ValorOriginal) }}{% if c.Cancelada %} · cancelamento registrado{% endif %}</summary>
+<p class="mt-2 mb-1">Compra em {{ ui.data(c.DataCompra) }} · {{ 'Incluída na estimativa' if c.Incluida else 'Adicional' }} · Parcela atual {{ compra.atual or '—' }}/{{ c.Quantidade }} · {{ compra.abertas|length }} restante(s) · {{ ui.dinheiro(compra.saldo) }} · Término {{ ui.data(compra.fim|default(none)) }}</p>
+{% if c.Observacoes %}<p>{{ c.Observacoes }}</p>{% endif %}
+<ul class="list-unstyled mb-2">
+{% for p, periodo, estado in compra.parcelas %}
+<li class="border-bottom py-2">{{ p.Numero }}/{{ c.Quantidade }} · {{ periodo.strftime('%m/%Y') }} · {{ ui.dinheiro(p.Valor) }} · {{ 'Cancelada' if p.ParcelaCancelada else estado.status }}
+{% if not p.ParcelaCancelada and not estado.fechada_flag and estado.oficial is none and not estado.pago and estado.status != 'Paga' and estado.vencimento >= hoje %}
+<details><summary>Editar parcela</summary><form class="row g-2 mt-1" method="post" action="{{ compras_url }}">
+{{ ui.csrf() }}<input type="hidden" name="acao" value="parcela"><input type="hidden" name="compra" value="{{ c.CompraId }}"><input type="hidden" name="numero" value="{{ p.Numero }}">
+{{ ui.campo('mes','Competência','month',periodo.strftime('%Y-%m'),required=true) }}{{ ui.campo('valor','Valor (R$)','number',p.Valor,required=true,min='0.01',step='0.01') }}
+<div class="col-md-4 align-self-end"><button class="btn btn-sm btn-outline-primary">Salvar parcela</button></div></form></details>{% endif %}
+</li>{% endfor %}</ul>
+{% if compra.abertas %}<form method="post" action="{{ compras_url }}" onsubmit="return confirm('Cancelar as parcelas futuras elegíveis?')">{{ ocultos('cancelar', mes) }}<input type="hidden" name="confirmar" value="1"><input type="hidden" name="compra" value="{{ c.CompraId }}"><button class="btn btn-sm btn-outline-danger">Cancelar parcelas futuras</button></form>{% endif %}
+</details>
+{% else %}<p class="text-muted mb-0">Nenhuma compra detalhada.</p>{% endfor %}
+</section>
+<section class="card card-body"><h2 class="h5">Crédito em fatura e estorno de compra</h2>
+<form method="post" action="{{ compras_url }}" class="row g-3">{{ ui.csrf() }}<input type="hidden" name="acao" value="credito">
+{{ ui.campo('mes','Competência do crédito','month',mes.strftime('%Y-%m'),required=true) }}
+{{ ui.campo('valor','Valor do crédito (R$)','number','',required=true,min='0.01',step='0.01') }}
+{{ ui.campo('descricao','Descrição','text','',required=true,maxlength=160) }}
+<label class="col-md-8 small fw-bold">Compra estornada<select class="form-select mt-1" name="compra"><option value="">Crédito sem compra vinculada</option>{% for compra in compras %}<option value="{{ compra.dados.CompraId }}">{{ compra.dados.Descricao }} · {{ ui.data(compra.dados.DataCompra) }}</option>{% endfor %}</select></label>
+<div class="col-md-4 align-self-end"><button class="btn btn-outline-primary">Registrar crédito</button></div>
+</form></section>
+{{ ciclo.modal('composicaoFatura', f) }}
+</div>
+{% endblock %}

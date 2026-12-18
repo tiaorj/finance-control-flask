@@ -18,6 +18,9 @@ from services.financeiro.fluxo_caixa import (
     ajustar_caixa, aplicar_liquidacao, bloquear_usuario, definir_caixa, periodo_efetivo, resumo_competencia, saldo_disponivel, ultimo_caixa,
 )
 
+from services.financeiro.cartoes_dados import (
+    contexto_cartoes, fatura_do_mes, fatura_vinculada, faturas_periodo, listar_cartoes,
+)
 from services.financeiro.projecoes import (
     PRAZOS, carregar_eventos, comparar_cenarios, composicao, composicao_mensal, eventos_efetivos,
     fim_projecao, projetar,
@@ -456,8 +459,16 @@ def sincronizar_lancamentos_recorrentes_periodo(cursor, usuario_id, mes, ano, la
     """, tuple(params))
     recorrentes = cursor.fetchall()
 
+    cartoes_por_regra = {c['cartao'].RecorrenciaId: c for c in contexto_cartoes(cursor, [usuario_id]).values()}
     for recorrente in recorrentes:
         data_vencimento = data_vencimento_recorrente(recorrente, mes, ano)
+        cartao = cartoes_por_regra.get(recorrente.LancamentoRecorrenteId)
+        if cartao:
+            fatura = fatura_do_mes(cartao, date(ano, mes, 1), hoje_financeiro())
+            if fatura['lancamento'] or fatura['ambiguo'] or fatura['ignorada']:
+                continue
+            if data_vencimento and (fatura['registro'] or fatura['mes'] >= normalizar_data(fatura['cartao'].Inicio)):
+                data_vencimento = fatura['vencimento']
         if not data_vencimento:
             continue
 
@@ -1579,6 +1590,9 @@ def editar_lancamento_recorrente(id):
 
     with get_db_cursor() as cursor:
         bloquear_usuario(cursor, usuario_id)
+        if any(c.RecorrenciaId == id for c in listar_cartoes(cursor, [usuario_id])):
+            flash('Gerencie esta recorrência vinculada pela tela de cartões.', 'warning')
+            return redirect(url_for('financas.lancamentos_recorrentes'))
 
         cursor.execute("""
             SELECT LancamentoRecorrenteId
@@ -1636,6 +1650,9 @@ def excluir_lancamento_recorrente(id):
 
     with get_db_cursor() as cursor:
         bloquear_usuario(cursor, usuario_id)
+        if any(c.RecorrenciaId == id for c in listar_cartoes(cursor, [usuario_id])):
+            flash('Gerencie esta recorrência vinculada pela tela de cartões.', 'warning')
+            return redirect(url_for('financas.lancamentos_recorrentes'))
         cursor.execute("""
             SELECT LancamentoRecorrenteId
             FROM FIN_LancamentosRecorrentes
@@ -1853,6 +1870,11 @@ def dashboard():
         """, tuple(usuarios_financeiro) + (mes_sel, ano_sel))
         lancamentos = cursor.fetchall()
 
+        competencia_cartoes = date(ano_sel, mes_sel, 1)
+        faturas_cartoes = faturas_periodo(contexto_cartoes(cursor, usuarios_financeiro),
+                                         competencia_cartoes, competencia_cartoes, hoje)
+        faturas_por_lancamento = {f['lancamento'].LancamentoId: f for f in faturas_cartoes if f['lancamento']}
+
         fluxo_caixa = montar_fluxo_caixa_diario(
             cursor,
             usuario_id,
@@ -1968,6 +1990,9 @@ def dashboard():
                            composicao_card=composicao_card,
                            pagas_mes=pagas_mes,
                            lancamentos=lancamentos,
+                           faturas_cartoes=faturas_cartoes,
+                           faturas_por_lancamento=faturas_por_lancamento,
+                           titular_financeiro=usuario_id,
                            labels_grafico=labels_grafico,
                            valores_grafico=valores_grafico,
                            cores_grafico=cores_grafico,
@@ -1996,7 +2021,32 @@ def selecionar_gasto(cursor, id, usuario_id):
     return cursor.fetchone()
 
 
-def gravar_pagamento(cursor, id, usuario_id, gasto, valor, pago, carteira_id, data_form):
+def fatura_do_gasto(cursor, usuario_id, id, gasto):
+    return fatura_vinculada(cursor, usuario_id, id, date(gasto.AnoReferencia, gasto.MesReferencia, 1),
+                            hoje_financeiro())
+
+
+def quitar_gasto(cursor, id, usuario_id, gasto, carteira_id=None, data=None):
+    if gasto.Pago:
+        return
+    fatura = fatura_do_gasto(cursor, usuario_id, id, gasto)
+    estimado, real = dinheiro(gasto.ValorEstimado), dinheiro(gasto.ValorReal)
+    valor = max(estimado, real) if gasto.DataPagamento else (real if real > ZERO else estimado)
+    if fatura:
+        valor = fatura['total']
+        carteira_id = carteira_id or gasto.CarteiraId or fatura['cartao'].CarteiraId
+    gravar_pagamento(cursor, id, usuario_id, gasto, valor, True, carteira_id or gasto.CarteiraId, data,
+                     fatura=fatura)
+
+
+def gravar_pagamento(cursor, id, usuario_id, gasto, valor, pago, carteira_id, data_form, *, fatura=None):
+    fatura = fatura or fatura_do_gasto(cursor, usuario_id, id, gasto)
+    if fatura and valor:
+        total = fatura['total']
+        manter_baixa = gasto.Pago and pago and valor == dinheiro(gasto.ValorReal)
+        if not manter_baixa and ((pago and valor != total) or (not pago and valor >= total)):
+            raise ValueError('Use o total da fatura na quitação ou um valor menor para pagamento parcial.')
+        carteira_id = carteira_id or gasto.CarteiraId or fatura['cartao'].CarteiraId
     anterior = gasto_real(gasto)
     dia = data_liquidacao(data_form, gasto.DataPagamento, gasto.Pago or gasto.DataPagamento) if pago or valor else None
     carteira = carteira_liquidacao(cursor, usuario_id, carteira_id, gasto.CarteiraId, valor)
@@ -2019,11 +2069,7 @@ def baixar_gasto(id):
             gasto = selecionar_gasto(cursor, id, usuario_id)
             if not gasto:
                 raise ValueError('Lançamento não encontrado.')
-            if not gasto.Pago:
-                estimado, real = dinheiro(gasto.ValorEstimado), dinheiro(gasto.ValorReal)
-                valor = max(estimado, real) if gasto.DataPagamento else (real if real > ZERO else estimado)
-                gravar_pagamento(cursor, id, usuario_id, gasto, valor, True,
-                                  dados.get('carteira_id') or gasto.CarteiraId, dados.get('data_pagamento'))
+            quitar_gasto(cursor, id, usuario_id, gasto, dados.get('carteira_id'), dados.get('data_pagamento'))
     except ValueError as exc:
         if dados.get('next') or request.args.get('next'):
             flash(str(exc), 'warning')
@@ -2050,7 +2096,7 @@ def atualizar_valor_estimado(id):
         with get_db_cursor() as cursor:
             bloquear_usuario(cursor, usuario_id)
             cursor.execute("""
-                SELECT Pago
+                SELECT Pago, MesReferencia, AnoReferencia
                 FROM FIN_Lancamentos
                 WHERE LancamentoId = ? AND UsuarioId = ?
             """, (id, usuario_id))
@@ -2061,6 +2107,8 @@ def atualizar_valor_estimado(id):
 
             if gasto.Pago:
                 return {"success": False, "message": "O valor estimado so pode ser editado enquanto o lancamento estiver pendente."}, 409
+            if fatura_do_gasto(cursor, usuario_id, id, gasto):
+                return {"success": False, "message": "Atualize a estimativa na fatura do cartão."}, 409
 
             cursor.execute("""
                 UPDATE FIN_Lancamentos
@@ -2085,11 +2133,13 @@ def atualizar_valor_real(id):
             if not gasto:
                 return {"success": False, "message": "Lançamento não encontrado."}, 404
             parcial = str(dados.get('parcial', '')).lower() in {'1', 'true', 'sim'}
-            if parcial and not ZERO < valor < dinheiro(gasto.ValorEstimado):
-                raise ValueError('O pagamento parcial deve ser menor que o valor estimado.')
+            fatura = fatura_do_gasto(cursor, usuario_id, id, gasto)
+            total = fatura['total'] if fatura else dinheiro(gasto.ValorEstimado)
+            if parcial and not ZERO < valor < total:
+                raise ValueError('O pagamento parcial deve ser menor que o valor da obrigação.')
             delta = gravar_pagamento(
                 cursor, id, usuario_id, gasto, valor, valor > ZERO and not parcial,
-                dados.get('carteira_id', gasto.CarteiraId), dados.get('data_pagamento'),
+                dados.get('carteira_id', gasto.CarteiraId), dados.get('data_pagamento'), fatura=fatura,
             )
     except ValueError as exc:
         return {"success": False, "message": str(exc)}, 400
@@ -2144,8 +2194,6 @@ def editar_gasto(id):
     if valor_estimado < 0:
         return {"success": False, "message": "O valor estimado nao pode ser negativo."}, 400
 
-    if parcial and not ZERO < valor_real < valor_estimado:
-        return {"success": False, "message": "O pagamento parcial deve ser menor que o valor estimado."}, 400
     if valor_real < 0:
         return {"success": False, "message": "O valor real nao pode ser negativo."}, 400
 
@@ -2191,6 +2239,8 @@ def editar_gasto(id):
 
         if not gasto:
             return {"success": False, "message": "Lancamento nao encontrado."}, 404
+        if fatura_do_gasto(cursor, usuario_id, id, gasto):
+            return {"success": False, "message": "Edite os dados desta obrigação na fatura do cartão."}, 409
 
         cursor.execute("""
             SELECT CategoriaId
@@ -2201,6 +2251,8 @@ def editar_gasto(id):
             return {"success": False, "message": "Selecione uma categoria valida."}, 400
 
         try:
+            if parcial and not ZERO < valor_real < valor_estimado:
+                raise ValueError('O pagamento parcial deve ser menor que o valor estimado.')
             gravar_pagamento(cursor, id, usuario_id, gasto, valor_real, pago, carteira_id,
                               dados.get('data_pagamento'))
         except ValueError as exc:
@@ -2539,6 +2591,8 @@ def deletar_gasto(id):
         gasto = selecionar_gasto(cursor, id, usuario_id)
         if not gasto:
             return {"success": False, "message": "Lançamento não encontrado."}, 404
+        if fatura_do_gasto(cursor, usuario_id, id, gasto):
+            return {"success": False, "message": "Gerencie ou estorne a fatura na tela de cartões."}, 409
         gravar_pagamento(cursor, id, usuario_id, gasto, ZERO, False, None, None)
 
         ignorar_sincronizacao_assinatura_lancamento(cursor, usuario_id, id)

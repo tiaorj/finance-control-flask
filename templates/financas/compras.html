@@ -98,7 +98,7 @@
                     <summary class="fw-semibold">Qual a melhor data para comprar?</summary>
                     <label class="form-check mt-2"><input class="form-check-input" type="checkbox" name="comparar_datas" value="1" {% if dados.comparar_datas == '1' %}checked{% endif %}>Comparar hoje e daqui a 15, 30, 60 e 90 dias</label>
                     <label class="mt-2">Data personalizada<input type="date" name="data_alternativa" class="form-control" min="{{ hoje }}" max="{{ limite }}" value="{{ dados.data_alternativa|default('') }}"></label>
-                    <p class="small text-muted mb-0 mt-2">A comparação mantém o intervalo informado entre a compra e a primeira parcela da proposta favorita. No cronograma personalizado, mantém a distância em dias de cada vencimento.</p>
+                    <p class="small text-muted mb-0 mt-2">Se a proposta favorita usa o calendário automático de um cartão, cada data de compra usa o ciclo correspondente. Nos demais casos, a comparação mantém o intervalo informado até a primeira parcela ou a distância em dias de cada vencimento personalizado.</p>
                 </details>
                 <details class="border rounded p-3 mt-2" {% if dados.tipo_imprevisto %}open{% endif %}>
                     <summary class="fw-semibold">E se acontecer algum imprevisto?</summary>
